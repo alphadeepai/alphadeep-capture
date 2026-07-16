@@ -11,19 +11,31 @@ class Button:
         self.hover_color = hover_color or bg_color
         self.is_hovered = False
         self.is_active = False # Used for toggles
+        self.is_disabled = False
 
     def draw(self, surface):
-        color = self.hover_color if (self.is_hovered or self.is_active) else self.bg_color
+        if self.is_disabled:
+            color = (80, 80, 80)
+            text_color = (150, 150, 150)
+        else:
+            color = self.hover_color if (self.is_hovered or self.is_active) else self.bg_color
+            text_color = self.text_color
+            
         pygame.draw.rect(surface, color, self.rect, border_radius=8)
         
-        text_surf = self.font.render(self.text, True, self.text_color)
+        text_surf = self.font.render(self.text, True, text_color)
         text_rect = text_surf.get_rect(center=self.rect.center)
         surface.blit(text_surf, text_rect)
 
     def update(self, mouse_pos):
-        self.is_hovered = self.rect.collidepoint(mouse_pos)
+        if not self.is_disabled:
+            self.is_hovered = self.rect.collidepoint(mouse_pos)
+        else:
+            self.is_hovered = False
 
     def handle_event(self, event):
+        if self.is_disabled:
+            return False
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             if self.is_hovered:
                 return True
@@ -144,3 +156,134 @@ class CommentDialog:
         
         self.ok_btn.draw(surface)
         self.cancel_btn.draw(surface)
+
+class MessageDialog:
+    def __init__(self, width, height, title, message, font_medium, font_small):
+        self.rect = pygame.Rect(0, 0, width, height)
+        self.title = title
+        self.message = message
+        self.font_medium = font_medium
+        self.font_small = font_small
+        
+        self.resolved = False
+        
+        self.ok_btn = Button(0, 0, 100, 40, "OK", font_small, (60, 60, 60), (255, 255, 255), (90, 90, 90))
+        
+    def handle_event(self, event):
+        if self.ok_btn.handle_event(event) or (event.type == pygame.KEYDOWN and (event.key == pygame.K_RETURN or event.key == pygame.K_ESCAPE)):
+            self.resolved = True
+            
+        mouse_pos = pygame.mouse.get_pos()
+        self.ok_btn.update(mouse_pos)
+
+    def draw(self, surface):
+        self.rect.center = surface.get_rect().center
+        
+        overlay = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 150))
+        surface.blit(overlay, (0, 0))
+        
+        pygame.draw.rect(surface, (45, 45, 45), self.rect, border_radius=10)
+        pygame.draw.rect(surface, (100, 100, 100), self.rect, width=2, border_radius=10)
+        
+        title_surf = self.font_medium.render(self.title, True, (255, 255, 255))
+        surface.blit(title_surf, (self.rect.x + 20, self.rect.y + 20))
+        
+        msg_surf = self.font_small.render(self.message, True, (200, 200, 200))
+        surface.blit(msg_surf, (self.rect.x + 20, self.rect.y + 60))
+        
+        self.ok_btn.rect.centerx = self.rect.centerx
+        self.ok_btn.rect.bottom = self.rect.bottom - 20
+        self.ok_btn.draw(surface)
+
+class DetectionDialog:
+    def __init__(self, width, height, detections, font_medium, font_small, title_prefix="Detection Results"):
+        # detections is a list of tuples: (pygame_surface, list_of_objects)
+        self.rect = pygame.Rect(0, 0, width, height)
+        self.detections = detections
+        self.current_idx = 0
+        self.title_prefix = title_prefix
+        
+        self.font_medium = font_medium
+        self.font_small = font_small
+        self.resolved = False
+        
+        self.close_btn = Button(0, 0, 100, 40, "Close", font_small, (60, 60, 60), (255, 255, 255), (90, 90, 90))
+        self.next_btn = Button(0, 0, 100, 40, "Next", font_small, (0, 120, 215), (255, 255, 255), (0, 150, 255))
+        
+    def handle_event(self, event):
+        if self.close_btn.handle_event(event) or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
+            self.resolved = True
+            
+        if len(self.detections) > 1 and self.current_idx < len(self.detections) - 1:
+            if self.next_btn.handle_event(event) or (event.type == pygame.KEYDOWN and event.key == pygame.K_RIGHT):
+                self.current_idx += 1
+                
+        mouse_pos = pygame.mouse.get_pos()
+        self.close_btn.update(mouse_pos)
+        self.next_btn.update(mouse_pos)
+
+    def draw(self, surface):
+        self.rect.center = surface.get_rect().center
+        
+        overlay = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 150))
+        surface.blit(overlay, (0, 0))
+        
+        pygame.draw.rect(surface, (45, 45, 45), self.rect, border_radius=10)
+        pygame.draw.rect(surface, (100, 100, 100), self.rect, width=2, border_radius=10)
+        
+        title_surf = self.font_medium.render(f"{self.title_prefix} ({self.current_idx + 1}/{max(1, len(self.detections))})", True, (255, 255, 255))
+        surface.blit(title_surf, (self.rect.x + 20, self.rect.y + 20))
+        
+        if not self.detections:
+            msg = self.font_medium.render("Nothing detected.", True, (200, 200, 200))
+            surface.blit(msg, (self.rect.centerx - msg.get_width()//2, self.rect.centery))
+        else:
+            img_surf, objects = self.detections[self.current_idx]
+            
+            img_rect = img_surf.get_rect()
+            max_img_h = self.rect.height - 150
+            max_img_w = self.rect.width - 40
+            scale = min(max_img_w / img_rect.width, max_img_h / img_rect.height)
+            
+            if scale < 1.0:
+                w, h = int(img_rect.width * scale), int(img_rect.height * scale)
+                display_surf = pygame.transform.smoothscale(img_surf, (w, h))
+            else:
+                display_surf = img_surf
+                w, h = img_rect.width, img_rect.height
+                
+            draw_x = self.rect.centerx - w // 2
+            draw_y = self.rect.centery - h // 2
+            
+            surface.blit(display_surf, (draw_x, draw_y))
+            
+            # Draw bounding boxes
+            for obj in objects:
+                rx1, ry1 = float(obj.get("x1", 0.0)), float(obj.get("y1", 0.0))
+                rx2, ry2 = float(obj.get("x2", 0.0)), float(obj.get("y2", 0.0))
+                
+                x = draw_x + int(rx1 * w)
+                y = draw_y + int(ry1 * h)
+                bw = int((rx2 - rx1) * w)
+                bh = int((ry2 - ry1) * h)
+                
+                box_rect = pygame.Rect(x, y, bw, bh)
+                pygame.draw.rect(surface, (0, 255, 0), box_rect, width=2)
+                
+                label_str = f"{obj.get('cls', '?')} {float(obj.get('confidence', 0.0)):.2f}"
+                lbl = self.font_small.render(label_str, True, (0, 0, 0), (0, 255, 0))
+                surface.blit(lbl, (x, max(draw_y, y - lbl.get_height())))
+        
+        has_next = len(self.detections) > 1 and self.current_idx < len(self.detections) - 1
+        
+        if has_next:
+            self.close_btn.rect.bottomright = (self.rect.centerx - 10, self.rect.bottom - 20)
+            self.next_btn.rect.bottomleft = (self.rect.centerx + 10, self.rect.bottom - 20)
+            self.next_btn.draw(surface)
+        else:
+            self.close_btn.rect.centerx = self.rect.centerx
+            self.close_btn.rect.bottom = self.rect.bottom - 20
+            
+        self.close_btn.draw(surface)

@@ -10,7 +10,13 @@ DEFAULT_CONFIG = {
         {"id": 3, "name": "Camera 4"}
     ],
     "fps": 30,
-    "samples_dir": str(Path.home() / "alphadeep_samples")
+    "samples_dir": str(Path.home() / "alphadeep_samples"),
+    "alphadeep_session": "",
+    "alphadeep_adapter": "zero_adapter",
+    "alphadeep_task": "",
+    "alphadeep_api_key": "",
+    "alphadeep_classes": [],
+    "debug": False
 }
 
 def get_config_path() -> Path:

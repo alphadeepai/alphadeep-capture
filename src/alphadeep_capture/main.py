@@ -7,9 +7,12 @@ import pygame
 import cv2
 import numpy as np
 
+import threading
+import requests
+
 from .config import load_config, save_config
 from .camera import CameraManager
-from .ui import Button, ConfirmDialog, CommentDialog
+from .ui import Button, ConfirmDialog, CommentDialog, DetectionDialog, MessageDialog
 
 # Colors
 BG_COLOR = (30, 30, 30)
@@ -64,10 +67,14 @@ class AlphaDeepCaptureApp:
         self.active_dialog = None
         
         self.logo_img = None
+        self.pending_detections = None
+        self.pending_message = None
+        
         for path in [Path("logo.png"), Path(__file__).parent / "logo.png"]:
             if path.exists():
                 try:
                     self.logo_img = pygame.image.load(str(path)).convert_alpha()
+                    pygame.display.set_icon(self.logo_img)
                     break
                 except Exception as e:
                     print(f"Failed to load logo: {e}")
@@ -78,17 +85,20 @@ class AlphaDeepCaptureApp:
     def create_buttons(self):
         self.buttons['new_sample'] = Button(0, 0, 10, 10, "New Sample", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
         self.buttons['capture'] = Button(0, 0, 10, 10, "Capture", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
+        self.buttons['preview'] = Button(0, 0, 10, 10, "Preview Sample", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
         self.buttons['analyze'] = Button(0, 0, 10, 10, "Analyze", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
         self.buttons['auto_inference'] = Button(0, 0, 10, 10, "Auto-Inference", self.font_medium, BTN_BG, TEXT_COLOR, BTN_ACTIVE)
+        self.buttons['auto_inference'].is_disabled = True
         self.buttons['comment'] = Button(0, 0, 10, 10, "Comment", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
         self.buttons['sync'] = Button(0, 0, 10, 10, "Sync (Cloud)", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
+        self.buttons['sync'].is_disabled = True
 
     def layout_buttons(self, panel_rect, start_y):
         padding = 20
         btn_width = panel_rect.width - padding * 2
         btn_height = 60
         
-        order = ['new_sample', 'capture', 'analyze', 'auto_inference', 'comment', 'sync']
+        order = ['new_sample', 'capture', 'preview', 'analyze', 'auto_inference', 'comment', 'sync']
         for i, key in enumerate(order):
             y = start_y + i * (btn_height + 15)
             self.buttons[key].rect = pygame.Rect(panel_rect.x + padding, y, btn_width, btn_height)
@@ -111,6 +121,27 @@ class AlphaDeepCaptureApp:
                     self.active_dialog = None
                 continue
             
+            # Check for pending detections from thread
+            if self.pending_detections is not None:
+                if self.pending_detections:
+                    self.active_dialog = DetectionDialog(
+                        int(self.screen_width * 0.8), int(self.screen_height * 0.8),
+                        self.pending_detections, self.font_medium, self.font_small,
+                        title_prefix="Detection Results"
+                    )
+                    self.active_dialog.type = 'detection'
+                self.pending_detections = None
+                continue
+                
+            if self.pending_message is not None:
+                title, msg = self.pending_message
+                self.active_dialog = MessageDialog(
+                    500, 150, title, msg, self.font_medium, self.font_small
+                )
+                self.active_dialog.type = 'message'
+                self.pending_message = None
+                continue
+            
             for key, btn in self.buttons.items():
                 if btn.handle_event(event):
                     self.on_button_click(key)
@@ -127,6 +158,8 @@ class AlphaDeepCaptureApp:
             self.new_sample()
         elif key == 'capture':
             self.capture_sample()
+        elif key == 'preview':
+            self.preview_sample()
         elif key == 'analyze':
             self.analyze()
         elif key == 'auto_inference':
@@ -184,21 +217,129 @@ class AlphaDeepCaptureApp:
         self.image_count += captured
         print(f"Captured {captured} frames.")
 
+    def preview_sample(self):
+        if not self.current_sample_dir:
+            print("No active sample to preview.")
+            return
+            
+        image_paths = [str(p) for p in self.current_sample_dir.glob("*.jpg")]
+        if not image_paths:
+            print("No images found in current sample.")
+            return
+            
+        detections = []
+        for p in image_paths:
+            img = cv2.imread(p)
+            if img is not None:
+                img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+                surf = pygame.surfarray.make_surface(np.rot90(img_rgb))
+                surf = pygame.transform.flip(surf, True, False)
+                detections.append((surf, []))
+                
+        if detections:
+            self.active_dialog = DetectionDialog(
+                int(self.screen_width * 0.8), int(self.screen_height * 0.8),
+                detections, self.font_medium, self.font_small, title_prefix="Preview"
+            )
+            self.active_dialog.type = 'preview'
+
     def analyze(self):
+        if self.buttons['analyze'].is_disabled:
+            return
+            
         if not self.current_sample_dir:
             print("No sample to analyze.")
             return
             
-        images = []
-        for p in self.current_sample_dir.glob("*.jpg"):
-            img = cv2.imread(str(p))
-            if img is not None:
-                img_resized = cv2.resize(img, (448, 448))
-                _, buffer = cv2.imencode('.jpg', img_resized)
-                b64 = base64.b64encode(buffer).decode('utf-8')
-                images.append(b64)
+        image_paths = [str(p) for p in self.current_sample_dir.glob("*.jpg")]
+        if not image_paths:
+            print("No images found in current sample.")
+            return
+            
+        self.buttons['analyze'].text = "Please wait..."
+        self.buttons['analyze'].is_disabled = True
+            
+        print(f"Starting analysis of {len(image_paths)} images...")
+        t = threading.Thread(target=self._analyze_thread_func, args=(image_paths,), daemon=True)
+        t.start()
+        
+    def _analyze_thread_func(self, image_paths):
+        try:
+            session = self.config.get("alphadeep_session", "")
+            adapter = self.config.get("alphadeep_adapter", "zero_adapter")
+            task = self.config.get("alphadeep_task", "")
+            api_key = self.config.get("alphadeep_api_key", "")
+            classes = self.config.get("alphadeep_classes", [])
+            debug = self.config.get("debug", False)
+            
+            if not session or not task or not api_key:
+                print("API configuration missing. Please set alphadeep_session, alphadeep_task, and alphadeep_api_key in config.yaml.")
+                return
                 
-        print(f"Analyzing {len(images)} images... (Placeholder: Sending to AlphaDeep AI)")
+            if debug:
+                print(f"[DEBUG] Analyze triggered for {len(image_paths)} images.")
+                print(f"[DEBUG] Session: {session}, Task: {task}, Classes: {classes}")
+            
+            url = f"https://agent.alphadeep.ai/api/v1/serve/{session}/{adapter}?task={task}"
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json"
+            }
+            
+            detections = []
+            for p in image_paths:
+                img = cv2.imread(p)
+                if img is not None:
+                    img_resized = cv2.resize(img, (448, 448))
+                    _, buffer = cv2.imencode('.jpg', img_resized)
+                    b64 = base64.b64encode(buffer).decode('utf-8')
+                    
+                    payload = {
+                        "image": b64,
+                        "classes": classes
+                    }
+                    
+                    try:
+                        resp = requests.post(url, json=payload, headers=headers, timeout=5)
+                        
+                        if debug:
+                            print(f"[DEBUG] API Response for {p}: Status {resp.status_code}")
+                            print(f"[DEBUG] Body: {resp.text}")
+                            
+                        if resp.status_code == 200:
+                            data = resp.json()
+                            
+                            # API returns a list containing the result dictionary
+                            if isinstance(data, list) and len(data) > 0:
+                                result_dict = data[0]
+                            elif isinstance(data, dict):
+                                result_dict = data
+                            else:
+                                result_dict = {}
+                                
+                            objects = result_dict.get("objects", [])
+                            if objects:
+                                img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+                                surf = pygame.surfarray.make_surface(np.rot90(img_rgb))
+                                surf = pygame.transform.flip(surf, True, False)
+                                detections.append((surf, objects))
+                        elif resp.status_code == 429:
+                            self.pending_message = ("Limit Reached", "Alphadeep token limit reached.")
+                            break
+                        else:
+                            print(f"API returned non-200 status code: {resp.status_code} for {p}")
+                    except Exception as e:
+                        print(f"API Error for {p}: {e}")
+                        
+            # If auto inference is off, pop dialog. Otherwise, maybe just log for now to avoid spam.
+            if not self.auto_inference:
+                self.pending_detections = detections
+            else:
+                # For auto_inference we log silently or we could add it to a live camera overlay
+                print(f"Auto-inference found {len(detections)} frames with detections.")
+        finally:
+            self.buttons['analyze'].text = "Analyze"
+            self.buttons['analyze'].is_disabled = False
 
     def add_comment(self):
         if not self.current_sample_dir:
