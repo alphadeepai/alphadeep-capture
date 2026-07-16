@@ -41,6 +41,7 @@ alphadeep_api_key: "your_api_key_here"
 alphadeep_classes: 
   - "car"
   - "person"
+alphadeep_workers: 4
 
 # Enable verbose console output for debugging API responses
 debug: true

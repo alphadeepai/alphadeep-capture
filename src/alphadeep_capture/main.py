@@ -9,6 +9,7 @@ import numpy as np
 
 import threading
 import requests
+import concurrent.futures
 
 from .config import load_config, save_config
 from .camera import CameraManager
@@ -45,9 +46,12 @@ class AlphaDeepCaptureApp:
     def __init__(self):
         pygame.init()
         self.config = load_config()
-        self.screen_width = 1280
-        self.screen_height = 720
-        self.screen = pygame.display.set_mode((self.screen_width, self.screen_height), pygame.RESIZABLE)
+        
+        self.screen_width = 1600
+        self.screen_height = 1000
+        self.screen = pygame.display.set_mode(
+            (self.screen_width, self.screen_height), 
+            pygame.RESIZABLE)
         pygame.display.set_caption("AlphaDeep Capture")
         
         self.clock = pygame.time.Clock()
@@ -270,6 +274,7 @@ class AlphaDeepCaptureApp:
             task = self.config.get("alphadeep_task", "")
             api_key = self.config.get("alphadeep_api_key", "")
             classes = self.config.get("alphadeep_classes", [])
+            workers = self.config.get("alphadeep_workers", 4)
             debug = self.config.get("debug", False)
             
             if not session or not task or not api_key:
@@ -286,50 +291,69 @@ class AlphaDeepCaptureApp:
                 "Content-Type": "application/json"
             }
             
-            detections = []
-            for p in image_paths:
+            def process_image(p):
                 img = cv2.imread(p)
-                if img is not None:
-                    img_resized = cv2.resize(img, (448, 448))
-                    _, buffer = cv2.imencode('.jpg', img_resized)
-                    b64 = base64.b64encode(buffer).decode('utf-8')
+                if img is None:
+                    return None
                     
-                    payload = {
-                        "image": b64,
-                        "classes": classes
-                    }
+                img_resized = cv2.resize(img, (448, 448))
+                _, buffer = cv2.imencode('.jpg', img_resized)
+                b64 = base64.b64encode(buffer).decode('utf-8')
+                
+                payload = {
+                    "image": b64,
+                    "classes": classes
+                }
+                
+                try:
+                    resp = requests.post(url, json=payload, headers=headers, timeout=5)
                     
-                    try:
-                        resp = requests.post(url, json=payload, headers=headers, timeout=5)
+                    if debug:
+                        print(f"[DEBUG] API Response for {p}: Status {resp.status_code}")
+                        print(f"[DEBUG] Body: {resp.text}")
                         
-                        if debug:
-                            print(f"[DEBUG] API Response for {p}: Status {resp.status_code}")
-                            print(f"[DEBUG] Body: {resp.text}")
-                            
-                        if resp.status_code == 200:
-                            data = resp.json()
-                            
-                            # API returns a list containing the result dictionary
-                            if isinstance(data, list) and len(data) > 0:
-                                result_dict = data[0]
-                            elif isinstance(data, dict):
-                                result_dict = data
-                            else:
-                                result_dict = {}
-                                
-                            objects = result_dict.get("objects", [])
-                            if objects:
-                                img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-                                surf = pygame.surfarray.make_surface(np.rot90(img_rgb))
-                                surf = pygame.transform.flip(surf, True, False)
-                                detections.append((surf, objects))
-                        elif resp.status_code == 429:
-                            self.pending_message = ("Limit Reached", "Alphadeep token limit reached.")
-                            break
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        
+                        if isinstance(data, list) and len(data) > 0:
+                            result_dict = data[0]
+                        elif isinstance(data, dict):
+                            result_dict = data
                         else:
-                            print(f"API returned non-200 status code: {resp.status_code} for {p}")
-                    except Exception as e:
-                        print(f"API Error for {p}: {e}")
+                            result_dict = {}
+                            
+                        objects = result_dict.get("objects", [])
+                        if objects:
+                            img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+                            surf = pygame.surfarray.make_surface(np.rot90(img_rgb))
+                            surf = pygame.transform.flip(surf, True, False)
+                            return (surf, objects)
+                    elif resp.status_code == 429:
+                        return 429
+                    else:
+                        print(f"API returned non-200 status code: {resp.status_code} for {p}")
+                except Exception as e:
+                    print(f"API Error for {p}: {e}")
+                return None
+
+            detections = []
+            hit_limit = False
+            
+            # Avoid ValueError by ensuring max_workers > 0
+            max_workers = max(1, min(workers, len(image_paths)))
+            
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+                # executor.map maintains the original order of image_paths
+                results = executor.map(process_image, image_paths)
+                for res in results:
+                    if res == 429:
+                        hit_limit = True
+                    elif res is not None:
+                        detections.append(res)
+                        
+            if hit_limit:
+                self.pending_message = ("Limit Reached", "Alphadeep token limit reached.")
+                return
                         
             # If auto inference is off, pop dialog. Otherwise, maybe just log for now to avoid spam.
             if not self.auto_inference:

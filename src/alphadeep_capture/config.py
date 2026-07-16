@@ -16,6 +16,7 @@ DEFAULT_CONFIG = {
     "alphadeep_task": "",
     "alphadeep_api_key": "",
     "alphadeep_classes": [],
+    "alphadeep_workers": 4,
     "debug": False
 }
 
