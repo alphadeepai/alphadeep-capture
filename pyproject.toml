@@ -6,6 +6,11 @@ build-backend = "hatchling.build"
 name = "alphadeep-capture"
 version = "0.1.0"
 description = "AlphaDeep Live Capture Tool"
+authors = [
+    { name = "AlphaDeep Inc.", email = "nmilosev@alphadeep.ai" }
+]
+license = { text = "Apache 2.0" }
+
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = [
@@ -18,3 +23,4 @@ dependencies = [
 
 [project.scripts]
 alphadeep-capture = "alphadeep_capture.main:main"
+

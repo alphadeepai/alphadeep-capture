@@ -66,8 +66,11 @@ class AlphaDeepCaptureApp:
         self.current_sample_dir = None
         self.image_count = 0
         
-        self.auto_inference = False
-        self.last_auto_inference_time = 0
+        self.auto_capture_active = False
+        self.auto_capture_end_time = 0
+        self.last_auto_capture_time = 0
+        self.auto_capture_period = 0
+        
         self.active_dialog = None
         
         self.logo_img = None
@@ -89,20 +92,17 @@ class AlphaDeepCaptureApp:
     def create_buttons(self):
         self.buttons['new_sample'] = Button(0, 0, 10, 10, "New Sample", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
         self.buttons['capture'] = Button(0, 0, 10, 10, "Capture", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
+        self.buttons['auto_capture'] = Button(0, 0, 10, 10, "Auto Capture", self.font_medium, BTN_BG, TEXT_COLOR, BTN_ACTIVE)
         self.buttons['preview'] = Button(0, 0, 10, 10, "Preview Sample", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
         self.buttons['analyze'] = Button(0, 0, 10, 10, "Analyze", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
-        self.buttons['auto_inference'] = Button(0, 0, 10, 10, "Auto-Inference", self.font_medium, BTN_BG, TEXT_COLOR, BTN_ACTIVE)
-        self.buttons['auto_inference'].is_disabled = True
         self.buttons['comment'] = Button(0, 0, 10, 10, "Comment", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
-        self.buttons['sync'] = Button(0, 0, 10, 10, "Sync (Cloud)", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
-        self.buttons['sync'].is_disabled = True
 
     def layout_buttons(self, panel_rect, start_y):
         padding = 20
         btn_width = panel_rect.width - padding * 2
         btn_height = 60
         
-        order = ['new_sample', 'capture', 'preview', 'analyze', 'auto_inference', 'comment', 'sync']
+        order = ['new_sample', 'capture', 'auto_capture', 'preview', 'analyze', 'comment']
         for i, key in enumerate(order):
             y = start_y + i * (btn_height + 15)
             self.buttons[key].rect = pygame.Rect(panel_rect.x + padding, y, btn_width, btn_height)
@@ -162,32 +162,17 @@ class AlphaDeepCaptureApp:
             self.new_sample()
         elif key == 'capture':
             self.capture_sample()
+        elif key == 'auto_capture':
+            self.start_auto_capture()
         elif key == 'preview':
             self.preview_sample()
         elif key == 'analyze':
             self.analyze()
-        elif key == 'auto_inference':
-            if not self.auto_inference:
-                self.active_dialog = ConfirmDialog(
-                    500, 200, "Auto-Inference", 
-                    "Are you sure? Will continuously send data.",
-                    self.font_medium, self.font_small
-                )
-                self.active_dialog.type = 'auto_inference'
-            else:
-                self.auto_inference = False
-                self.buttons['auto_inference'].is_active = False
         elif key == 'comment':
             self.add_comment()
-        elif key == 'sync':
-            self.sync()
 
     def handle_dialog_result(self, dialog):
-        if dialog.type == 'auto_inference':
-            if dialog.result:
-                self.auto_inference = True
-                self.buttons['auto_inference'].is_active = True
-        elif dialog.type == 'comment':
+        if dialog.type == 'comment':
             if dialog.result is not None:
                 with open(self.current_sample_dir / "comment.txt", "w") as f:
                     f.write(dialog.result + "\n")
@@ -210,16 +195,34 @@ class AlphaDeepCaptureApp:
             self.new_sample()
             
         frames = self.cam_manager.get_frames()
-        ts = datetime.datetime.now().isoformat().replace(':', '-')
         captured = 0
+        now_str = datetime.datetime.now().isoformat().replace(":", "-")
         for i, frame in enumerate(frames):
             if frame is not None:
-                bgr_frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
-                filepath = self.current_sample_dir / f"cam{i}_{ts}.jpg"
-                cv2.imwrite(str(filepath), bgr_frame)
+                # frame is RGB, cv2 needs BGR for saving
+                frame_bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+                filepath = self.current_sample_dir / f"cam{i}_{now_str}.jpg"
+                cv2.imwrite(str(filepath), frame_bgr)
                 captured += 1
+                
         self.image_count += captured
         print(f"Captured {captured} frames.")
+
+    def start_auto_capture(self):
+        if not self.current_sample_dir:
+            print("No active sample. Please create a new sample first.")
+            return
+            
+        ac_config = self.config.get("autocapture", {})
+        length = float(ac_config.get("length", 2.0))
+        self.auto_capture_period = float(ac_config.get("period", 0.5))
+        
+        self.auto_capture_end_time = time.time() + length
+        self.last_auto_capture_time = 0 # Force immediate first capture
+        self.auto_capture_active = True
+        
+        self.buttons['capture'].is_disabled = True
+        self.buttons['auto_capture'].is_disabled = True
 
     def preview_sample(self):
         if not self.current_sample_dir:
@@ -354,13 +357,8 @@ class AlphaDeepCaptureApp:
             if hit_limit:
                 self.pending_message = ("Limit Reached", "Alphadeep token limit reached.")
                 return
-                        
-            # If auto inference is off, pop dialog. Otherwise, maybe just log for now to avoid spam.
-            if not self.auto_inference:
-                self.pending_detections = detections
-            else:
-                # For auto_inference we log silently or we could add it to a live camera overlay
-                print(f"Auto-inference found {len(detections)} frames with detections.")
+
+            self.pending_detections = detections
         finally:
             self.buttons['analyze'].text = "Analyze"
             self.buttons['analyze'].is_disabled = False
@@ -381,9 +379,6 @@ class AlphaDeepCaptureApp:
             self.font_medium, self.font_small
         )
         self.active_dialog.type = 'comment'
-
-    def sync(self):
-        print("Syncing samples to cloud... (Placeholder)")
 
     def draw(self):
         self.screen.fill(BG_COLOR)
@@ -438,7 +433,7 @@ class AlphaDeepCaptureApp:
             btn.draw(self.screen)
             
         # Status Text
-        status_y = self.buttons['sync'].rect.bottom + 30
+        status_y = self.buttons['comment'].rect.bottom + 30
         if self.current_sample_dir:
             path_str = self.current_sample_dir.name
             info_str = f"{path_str} ({self.image_count} imgs)"
@@ -496,13 +491,20 @@ class AlphaDeepCaptureApp:
         while running:
             running = self.handle_events()
             
-            # Auto Inference Logic
-            if self.auto_inference:
+            if self.auto_capture_active:
                 now = time.time()
-                if now - self.last_auto_inference_time >= 1.0: # 1 FPS
-                    self.capture_sample()
-                    self.analyze()
-                    self.last_auto_inference_time = now
+                remaining = max(0.0, self.auto_capture_end_time - now)
+                
+                if remaining > 0:
+                    self.buttons['auto_capture'].text = f"Capturing... {remaining:.1f}s"
+                    if now - self.last_auto_capture_time >= self.auto_capture_period:
+                        self.capture_sample()
+                        self.last_auto_capture_time = now
+                else:
+                    self.auto_capture_active = False
+                    self.buttons['auto_capture'].text = "Auto Capture"
+                    self.buttons['capture'].is_disabled = False
+                    self.buttons['auto_capture'].is_disabled = False
             
             self.draw()
             self.clock.tick(self.fps)

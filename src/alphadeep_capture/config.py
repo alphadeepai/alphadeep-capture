@@ -17,6 +17,10 @@ DEFAULT_CONFIG = {
     "alphadeep_api_key": "",
     "alphadeep_classes": [],
     "alphadeep_workers": 4,
+    "autocapture": {
+        "length": 2.0,
+        "period": 0.5
+    },
     "debug": False
 }
 
