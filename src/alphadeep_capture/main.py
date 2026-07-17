@@ -326,11 +326,14 @@ class AlphaDeepCaptureApp:
                             result_dict = {}
                             
                         objects = result_dict.get("objects", [])
-                        if objects:
+                        pred_classes = result_dict.get("classes", [])
+                        ocr_text = result_dict.get("ocr", "")
+                        caption_text = result_dict.get("caption", "")
+                        if objects or pred_classes or ocr_text or caption_text:
                             img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
                             surf = pygame.surfarray.make_surface(np.rot90(img_rgb))
                             surf = pygame.transform.flip(surf, True, False)
-                            return (surf, objects)
+                            return (surf, result_dict)
                     elif resp.status_code == 429:
                         return 429
                     else:
@@ -397,7 +400,7 @@ class AlphaDeepCaptureApp:
         # Draw Logo and Text
         start_y = 20
         if self.logo_img:
-            max_w = right_width - 40
+            max_w = right_width - 200
             img_w, img_h = self.logo_img.get_size()
             if img_w > max_w:
                 scale = max_w / img_w
@@ -457,32 +460,45 @@ class AlphaDeepCaptureApp:
             return
             
         # 2x2 grid
-        cell_w = rect.width // 2
-        cell_h = rect.height // 2
+        cell_width = rect.width // 2
+        cell_height = rect.height // 2
         
         positions = [
             (rect.x, rect.y),
-            (rect.x + cell_w, rect.y),
-            (rect.x, rect.y + cell_h),
-            (rect.x + cell_w, rect.y + cell_h)
+            (rect.x + cell_width, rect.y),
+            (rect.x, rect.y + cell_height),
+            (rect.x + cell_width, rect.y + cell_height)
         ]
         
         for i, frame in enumerate(frames):
             if i >= 4:
                 break
+            x, y = positions[i]
             if frame is not None:
                 # Transpose and flip for Pygame
                 surf = pygame.surfarray.make_surface(np.rot90(frame))
                 surf = pygame.transform.flip(surf, True, False)
-                surf = pygame.transform.scale(surf, (cell_w - 4, cell_h - 4))
-                self.screen.blit(surf, (positions[i][0] + 2, positions[i][1] + 2))
+                
+                # Preserve aspect ratio
+                img_w, img_h = surf.get_size()
+                scale = min(cell_width / max(1, img_w), cell_height / max(1, img_h))
+                new_w = int(img_w * scale)
+                new_h = int(img_h * scale)
+                
+                surf = pygame.transform.smoothscale(surf, (new_w, new_h))
+                
+                # Center inside the cell
+                draw_x = x + (cell_width - new_w) // 2
+                draw_y = y + (cell_height - new_h) // 2
+                
+                self.screen.blit(surf, (draw_x, draw_y))
                 
                 # Draw label
                 label = self.font_small.render(self.cam_manager.streams[i].name, True, (255, 255, 255))
-                self.screen.blit(label, (positions[i][0] + 10, positions[i][1] + 10))
+                self.screen.blit(label, (x + 10, y + 10))
             else:
                 # Draw placeholder if no frame
-                pygame.draw.rect(self.screen, (20, 20, 20), (positions[i][0]+2, positions[i][1]+2, cell_w-4, cell_h-4))
+                pygame.draw.rect(self.screen, (20, 20, 20), (positions[i][0]+2, positions[i][1]+2, cell_width-4, cell_height-4))
                 label = self.font_small.render(f"Waiting for {self.cam_manager.streams[i].name}...", True, (150, 150, 150))
                 self.screen.blit(label, (positions[i][0] + 10, positions[i][1] + 10))
 

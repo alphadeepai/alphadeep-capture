@@ -1,4 +1,6 @@
 import pygame
+import base64
+import io
 
 
 class Button:
@@ -240,7 +242,23 @@ class DetectionDialog:
             msg = self.font_medium.render("Nothing detected.", True, (200, 200, 200))
             surface.blit(msg, (self.rect.centerx - msg.get_width()//2, self.rect.centery))
         else:
-            img_surf, objects = self.detections[self.current_idx]
+            img_surf, result_dict = self.detections[self.current_idx]
+            
+            if isinstance(result_dict, list):
+                objects = result_dict
+                pred_classes = []
+                ocr_text = ""
+                caption_text = ""
+            elif isinstance(result_dict, dict):
+                objects = result_dict.get("objects", [])
+                pred_classes = result_dict.get("classes", [])
+                ocr_text = result_dict.get("ocr", "")
+                caption_text = result_dict.get("caption", "")
+            else:
+                objects = []
+                pred_classes = []
+                ocr_text = ""
+                caption_text = ""
             
             img_rect = img_surf.get_rect()
             max_img_h = self.rect.height - 150
@@ -269,12 +287,42 @@ class DetectionDialog:
                 bw = int((rx2 - rx1) * w)
                 bh = int((ry2 - ry1) * h)
                 
+                mask_b64 = obj.get("mask")
+                if mask_b64 and bw > 0 and bh > 0:
+                    try:
+                        mask_data = base64.b64decode(mask_b64)
+                        mask_surf = pygame.image.load(io.BytesIO(mask_data)).convert_alpha()
+                        mask_surf = pygame.transform.smoothscale(mask_surf, (bw, bh))
+                        # Make it semi-transparent
+                        mask_surf.set_alpha(150)
+                        surface.blit(mask_surf, (x, y))
+                    except Exception as e:
+                        print(f"Failed to render mask: {e}")
+                
                 box_rect = pygame.Rect(x, y, bw, bh)
                 pygame.draw.rect(surface, (0, 255, 0), box_rect, width=2)
                 
                 label_str = f"{obj.get('cls', '?')} {float(obj.get('confidence', 0.0)):.2f}"
                 lbl = self.font_small.render(label_str, True, (0, 0, 0), (0, 255, 0))
                 surface.blit(lbl, (x, max(draw_y, y - lbl.get_height())))
+            
+            text_y = draw_y + h + 10
+            
+            if pred_classes:
+                class_text = "Classification: " + ", ".join(pred_classes)
+                cls_lbl = self.font_medium.render(class_text, True, (255, 255, 255))
+                surface.blit(cls_lbl, (self.rect.centerx - cls_lbl.get_width()//2, text_y))
+                text_y += cls_lbl.get_height() + 5
+                
+            if ocr_text:
+                ocr_lbl = self.font_medium.render(f"OCR: {ocr_text}", True, (255, 255, 255))
+                surface.blit(ocr_lbl, (self.rect.centerx - ocr_lbl.get_width()//2, text_y))
+                text_y += ocr_lbl.get_height() + 5
+                
+            if caption_text:
+                cap_lbl = self.font_medium.render(f"Caption: {caption_text}", True, (255, 255, 255))
+                surface.blit(cap_lbl, (self.rect.centerx - cap_lbl.get_width()//2, text_y))
+                text_y += cap_lbl.get_height() + 5
         
         has_next = len(self.detections) > 1 and self.current_idx < len(self.detections) - 1
         
