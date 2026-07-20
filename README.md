@@ -1,5 +1,9 @@
 # AlphaDeep Capture
 
+<p align="center">
+  <img src="src/alphadeep_capture/logo-capture.png" alt="AlphaDeep Capture Logo" width="400">
+</p>
+
 AlphaDeep Capture is a high-performance Python/Pygame application designed for live streaming, data capture, and realtime cloud-inference using the AlphaDeep AI platform.
 
 ## Installation
@@ -36,12 +40,24 @@ samples_dir: ~/alphadeep_samples
 # AlphaDeep API Configuration
 alphadeep_session: "your_session_id"
 alphadeep_adapter: "zero_adapter"
-alphadeep_task: "detection"
 alphadeep_api_key: "your_api_key_here"
+
+# Set the AI task. Supported values: 
+# "detection", "segmentation", "classification", "ocr", "captioning"
+alphadeep_task: "detection"
+
+# (Optional) List of target classes to look for
 alphadeep_classes: 
   - "car"
   - "person"
+
+# Number of parallel threads to use when calling the AlphaDeep API (default is 4)
 alphadeep_workers: 4
+
+# Auto Capture configuration
+autocapture:
+  length: 2.0    # Total duration (in seconds) to run auto capture
+  period: 0.5    # Trigger frequency (in seconds) between captures
 
 # Enable verbose console output for debugging API responses
 debug: true

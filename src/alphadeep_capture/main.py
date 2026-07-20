@@ -318,6 +318,12 @@ class AlphaDeepCaptureApp:
                     if resp.status_code == 200:
                         data = resp.json()
                         
+                        import json
+                        from pathlib import Path
+                        out_path = Path(p).with_name(f"{Path(p).stem}.{task}.json")
+                        with open(out_path, "w") as f:
+                            json.dump(data, f, indent=2)
+                        
                         if isinstance(data, list) and len(data) > 0:
                             result_dict = data[0]
                         elif isinstance(data, dict):

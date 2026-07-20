@@ -261,7 +261,7 @@ class DetectionDialog:
                 caption_text = ""
             
             img_rect = img_surf.get_rect()
-            max_img_h = self.rect.height - 150
+            max_img_h = self.rect.height - 280
             max_img_w = self.rect.width - 40
             scale = min(max_img_w / img_rect.width, max_img_h / img_rect.height)
             
