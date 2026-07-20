@@ -8,14 +8,10 @@ AlphaDeep Capture is a high-performance Python/Pygame application designed for l
 
 ## Installation
 
-This project is built using modern Python tooling and can be installed locally via `pip` or `uv`:
+Install the application directly from PyPI using pip:
 
 ```bash
-git clone <repository_url>
-cd alphadeep-capture
-
-# Install the application and all dependencies
-uv pip install -e .
+pip install alphadeep-capture
 ```
 
 ## Configuration
@@ -78,7 +74,7 @@ alphadeep-capture
 
 * **New Sample**: Creates a fresh timestamped directory in your `samples_dir` for saving data.
 * **Capture**: Instantly grabs the current frame from all active cameras and saves them as `.jpg` files in the current sample directory.
+* **Auto Capture**: Automatically captures frames repeatedly over a configurable duration and frequency.
 * **Preview Sample**: Opens an interactive gallery overlay to view all images captured in the current sample.
-* **Analyze**: Sends the currently captured sample to the AlphaDeep API for remote inference and overlays the bounding box results in the UI.
+* **Analyze**: Sends the current sample to the AlphaDeep API for remote inference. Results are saved locally as `.json` and rendered interactively in the gallery (supports detection, segmentation, classification, OCR, and captioning).
 * **Comment**: Opens a dialog to attach text notes to the current sample (saved as `comment.txt`).
-* **Sync (Cloud)**: Placeholder feature for synchronizing samples with AlphaDeep cloud storage.

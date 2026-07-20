@@ -367,6 +367,10 @@ class AlphaDeepCaptureApp:
                 self.pending_message = ("Limit Reached", "Alphadeep token limit reached.")
                 return
 
+            if not detections:
+                self.pending_message = ("Analysis Complete", "No results were found in this sample.")
+                return
+
             self.pending_detections = detections
         finally:
             self.buttons['analyze'].text = "Analyze"
