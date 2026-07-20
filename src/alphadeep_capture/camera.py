@@ -2,13 +2,23 @@ import cv2
 import threading
 import time
 import numpy as np
+import platform
 
 class CameraStream:
-    def __init__(self, cam_id, name):
+    def __init__(self, cam_id, name, save_full_res=False):
         self.cam_id = cam_id
         self.name = name
+        self.save_full_res = save_full_res
+        
         self.cap = cv2.VideoCapture(cam_id)
-        # Attempt to set v4l2 backend if on linux, but default works too.
+        
+        if self.save_full_res:
+            # Set FOURCC to MJPG to unlock 4K (as per opencv/opencv#24289)
+            self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc('M', 'J', 'P', 'G'))
+            # self.cap.set(cv2.CAP_PROP_CONVERT_RGB, 0)
+            self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 3840)
+            self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 2160)
+            
         self.frame = None
         self.running = True
         self.lock = threading.Lock()
@@ -49,7 +59,8 @@ class CameraManager:
             # Only up to 4 cameras
             if len(self.streams) >= 4:
                 break
-            stream = CameraStream(cam['id'], cam.get('name', f"Camera {cam['id']}"))
+            save_full_res = cam.get('save_full_res', False)
+            stream = CameraStream(cam['id'], cam.get('name', f"Camera {cam['id']}"), save_full_res)
             self.streams.append(stream)
 
     def get_frames(self):

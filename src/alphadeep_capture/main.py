@@ -202,7 +202,22 @@ class AlphaDeepCaptureApp:
                 # frame is RGB, cv2 needs BGR for saving
                 frame_bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
                 filepath = self.current_sample_dir / f"cam{i}_{now_str}.jpg"
-                cv2.imwrite(str(filepath), frame_bgr)
+                
+                cam_cfg = self.config.get("cameras", [])
+                save_full = False
+                if i < len(cam_cfg):
+                    save_full = cam_cfg[i].get("save_full_res", False)
+                    
+                if save_full:
+                    print(frame_bgr.shape)
+                    full_filepath = self.current_sample_dir / f"cam{i}_{now_str}_full.jpg"
+                    cv2.imwrite(str(full_filepath), frame_bgr)
+                    
+                    # downscale the standard image to save disk space and API bandwidth
+                    resized = cv2.resize(frame_bgr, (1280, 720))
+                    cv2.imwrite(str(filepath), resized)
+                else:
+                    cv2.imwrite(str(filepath), frame_bgr)
                 captured += 1
                 
         self.image_count += captured
@@ -229,7 +244,7 @@ class AlphaDeepCaptureApp:
             print("No active sample to preview.")
             return
             
-        image_paths = [str(p) for p in self.current_sample_dir.glob("*.jpg")]
+        image_paths = [str(p) for p in self.current_sample_dir.glob("*.jpg") if not p.name.endswith("_full.jpg")]
         if not image_paths:
             print("No images found in current sample.")
             return
@@ -258,7 +273,7 @@ class AlphaDeepCaptureApp:
             print("No sample to analyze.")
             return
             
-        image_paths = [str(p) for p in self.current_sample_dir.glob("*.jpg")]
+        image_paths = [str(p) for p in self.current_sample_dir.glob("*.jpg") if not p.name.endswith("_full.jpg")]
         if not image_paths:
             print("No images found in current sample.")
             return
@@ -299,7 +314,11 @@ class AlphaDeepCaptureApp:
                 if img is None:
                     return None
                     
-                img_resized = cv2.resize(img, (448, 448))
+                res = self.config.get("alphadeep_resolution", 448)
+                if res not in [224, 448, 896]:
+                    res = 448
+                    
+                img_resized = cv2.resize(img, (res, res))
                 _, buffer = cv2.imencode('.jpg', img_resized)
                 b64 = base64.b64encode(buffer).decode('utf-8')
                 

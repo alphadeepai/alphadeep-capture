@@ -50,6 +50,9 @@ alphadeep_classes:
 # Number of parallel threads to use when calling the AlphaDeep API (default is 4)
 alphadeep_workers: 4
 
+# Target square resolution to send to the server. Supported: 224, 448, 896
+alphadeep_resolution: 448
+
 # Auto Capture configuration
 autocapture:
   length: 2.0    # Total duration (in seconds) to run auto capture

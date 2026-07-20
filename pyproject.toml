@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "alphadeep-capture"
-version = "0.1.4"
+version = "0.1.5"
 description = "AlphaDeep Live Capture Tool"
 authors = [
     { name = "AlphaDeep Inc.", email = "nmilosev@alphadeep.ai"}

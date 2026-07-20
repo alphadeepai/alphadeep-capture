@@ -4,10 +4,10 @@ from pathlib import Path
 
 DEFAULT_CONFIG = {
     "cameras": [
-        {"id": 0, "name": "Camera 1"},
-        {"id": 1, "name": "Camera 2"},
-        {"id": 2, "name": "Camera 3"},
-        {"id": 3, "name": "Camera 4"}
+        {"id": 0, "name": "Camera 1", "save_full_res": False},
+        {"id": 1, "name": "Camera 2", "save_full_res": False},
+        {"id": 2, "name": "Camera 3", "save_full_res": False},
+        {"id": 3, "name": "Camera 4", "save_full_res": False}
     ],
     "fps": 30,
     "samples_dir": str(Path.home() / "alphadeep_samples"),
@@ -17,6 +17,7 @@ DEFAULT_CONFIG = {
     "alphadeep_api_key": "",
     "alphadeep_classes": [],
     "alphadeep_workers": 4,
+    "alphadeep_resolution": 448,
     "autocapture": {
         "length": 2.0,
         "period": 0.5
