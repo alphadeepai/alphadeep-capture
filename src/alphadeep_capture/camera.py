@@ -5,7 +5,7 @@ import numpy as np
 import platform
 
 class CameraStream:
-    def __init__(self, cam_id, name, save_full_res=False):
+    def __init__(self, cam_id, name, save_full_res=False, capture_resolution=(640, 480)):
         self.cam_id = cam_id
         self.name = name
         self.save_full_res = save_full_res
@@ -18,6 +18,9 @@ class CameraStream:
             # self.cap.set(cv2.CAP_PROP_CONVERT_RGB, 0)
             self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 3840)
             self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 2160)
+        else:
+            self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, capture_resolution[0])
+            self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, capture_resolution[1])
             
         self.frame = None
         self.running = True
@@ -53,14 +56,19 @@ class CameraStream:
             self.cap.release()
 
 class CameraManager:
-    def __init__(self, config_cameras):
+    def __init__(self, config_cameras, capture_resolution=(640, 480)):
         self.streams = []
         for cam in config_cameras:
             # Only up to 4 cameras
             if len(self.streams) >= 4:
                 break
             save_full_res = cam.get('save_full_res', False)
-            stream = CameraStream(cam['id'], cam.get('name', f"Camera {cam['id']}"), save_full_res)
+            stream = CameraStream(
+                cam['id'], 
+                cam.get('name', f"Camera {cam['id']}"), 
+                save_full_res,
+                capture_resolution
+            )
             self.streams.append(stream)
 
     def get_frames(self):

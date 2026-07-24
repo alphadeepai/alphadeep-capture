@@ -18,6 +18,7 @@ DEFAULT_CONFIG = {
     "alphadeep_classes": [],
     "alphadeep_workers": 4,
     "alphadeep_resolution": 448,
+    "capture_resolution": [640, 480],
     "autocapture": {
         "length": 2.0,
         "period": 0.5

@@ -57,7 +57,11 @@ class AlphaDeepCaptureApp:
         self.clock = pygame.time.Clock()
         self.fps = self.config.get("fps", 30)
         
-        self.cam_manager = CameraManager(self.config.get("cameras", []))
+        cap_res = self.config.get("capture_resolution", [640, 480])
+        self.cam_manager = CameraManager(
+            self.config.get("cameras", []),
+            capture_resolution=tuple(cap_res)
+        )
         
         self.font_large = pygame.font.SysFont("Inter, Roboto, Arial", 42, bold=True)
         self.font_medium = pygame.font.SysFont("Inter, Roboto, Arial", 31)
@@ -208,16 +212,17 @@ class AlphaDeepCaptureApp:
                 if i < len(cam_cfg):
                     save_full = cam_cfg[i].get("save_full_res", False)
                     
+                cap_res = self.config.get("capture_resolution", [640, 480])
+                cap_w, cap_h = cap_res[0], cap_res[1]
+                
                 if save_full:
                     print(frame_bgr.shape)
                     full_filepath = self.current_sample_dir / f"cam{i}_{now_str}_full.jpg"
                     cv2.imwrite(str(full_filepath), frame_bgr)
                     
-                    # downscale the standard image to save disk space and API bandwidth
-                    resized = cv2.resize(frame_bgr, (1280, 720))
-                    cv2.imwrite(str(filepath), resized)
-                else:
-                    cv2.imwrite(str(filepath), frame_bgr)
+                # save the standard downscaled image
+                resized = cv2.resize(frame_bgr, (cap_w, cap_h))
+                cv2.imwrite(str(filepath), resized)
                 captured += 1
                 
         self.image_count += captured

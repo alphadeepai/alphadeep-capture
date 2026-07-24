@@ -53,6 +53,9 @@ alphadeep_workers: 4
 # Target square resolution to send to the server. Supported: 224, 448, 896
 alphadeep_resolution: 448
 
+# The default resolution for the camera hardware (if save_full_res is False) and standard saved images.
+capture_resolution: [640, 480]
+
 # Auto Capture configuration
 autocapture:
   length: 2.0    # Total duration (in seconds) to run auto capture
