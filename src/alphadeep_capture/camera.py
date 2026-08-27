@@ -5,7 +5,7 @@ import numpy as np
 import platform
 
 class CameraStream:
-    def __init__(self, cam_id, name, save_full_res=False, capture_resolution=(640, 480)):
+    def __init__(self, cam_id, name, save_full_res=False, capture_resolution=(640, 480), fps=30):
         self.cam_id = cam_id
         self.name = name
         self.save_full_res = save_full_res
@@ -22,6 +22,8 @@ class CameraStream:
             self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, capture_resolution[0])
             self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, capture_resolution[1])
             
+        self.cap.set(cv2.CAP_PROP_FPS, fps)
+        
         self.frame = None
         self.running = True
         self.lock = threading.Lock()
@@ -55,8 +57,12 @@ class CameraStream:
         if self.cap.isOpened():
             self.cap.release()
 
+    def open_settings(self):
+        if self.cap.isOpened():
+            self.cap.set(cv2.CAP_PROP_SETTINGS, 1)
+
 class CameraManager:
-    def __init__(self, config_cameras, capture_resolution=(640, 480)):
+    def __init__(self, config_cameras, capture_resolution=(640, 480), fps=30):
         self.streams = []
         for cam in config_cameras:
             # Only up to 4 cameras
@@ -67,7 +73,8 @@ class CameraManager:
                 cam['id'], 
                 cam.get('name', f"Camera {cam['id']}"), 
                 save_full_res,
-                capture_resolution
+                capture_resolution,
+                fps
             )
             self.streams.append(stream)
 
@@ -77,3 +84,7 @@ class CameraManager:
     def release(self):
         for stream in self.streams:
             stream.release()
+
+    def open_settings(self):
+        for stream in self.streams:
+            stream.open_settings()

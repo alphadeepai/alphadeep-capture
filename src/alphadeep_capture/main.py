@@ -6,6 +6,12 @@ from pathlib import Path
 import pygame
 import cv2
 import numpy as np
+import importlib.metadata
+
+try:
+    __version__ = importlib.metadata.version("alphadeep-capture")
+except importlib.metadata.PackageNotFoundError:
+    __version__ = "unknown"
 
 import threading
 import requests
@@ -46,13 +52,16 @@ class AlphaDeepCaptureApp:
     def __init__(self):
         pygame.init()
         self.config = load_config()
+        import pprint
+        print("Starting with configuration:")
+        pprint.pprint(self.config)
         
         self.screen_width = 1600
         self.screen_height = 1000
         self.screen = pygame.display.set_mode(
             (self.screen_width, self.screen_height), 
             pygame.RESIZABLE)
-        pygame.display.set_caption("AlphaDeep Capture")
+        pygame.display.set_caption(f"AlphaDeep Capture v{__version__}")
         
         self.clock = pygame.time.Clock()
         self.fps = self.config.get("fps", 30)
@@ -60,7 +69,8 @@ class AlphaDeepCaptureApp:
         cap_res = self.config.get("capture_resolution", [640, 480])
         self.cam_manager = CameraManager(
             self.config.get("cameras", []),
-            capture_resolution=tuple(cap_res)
+            capture_resolution=tuple(cap_res),
+            fps=self.fps
         )
         
         self.font_large = pygame.font.SysFont("Inter, Roboto, Arial", 42, bold=True)
@@ -100,13 +110,14 @@ class AlphaDeepCaptureApp:
         self.buttons['preview'] = Button(0, 0, 10, 10, "Preview Sample", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
         self.buttons['analyze'] = Button(0, 0, 10, 10, "Analyze", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
         self.buttons['comment'] = Button(0, 0, 10, 10, "Comment", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
+        self.buttons['cam_settings'] = Button(0, 0, 10, 10, "Camera Settings", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
 
     def layout_buttons(self, panel_rect, start_y):
         padding = 20
         btn_width = panel_rect.width - padding * 2
         btn_height = 60
         
-        order = ['new_sample', 'capture', 'auto_capture', 'preview', 'analyze', 'comment']
+        order = ['new_sample', 'capture', 'auto_capture', 'preview', 'analyze', 'comment', 'cam_settings']
         for i, key in enumerate(order):
             y = start_y + i * (btn_height + 15)
             self.buttons[key].rect = pygame.Rect(panel_rect.x + padding, y, btn_width, btn_height)
@@ -174,6 +185,8 @@ class AlphaDeepCaptureApp:
             self.analyze()
         elif key == 'comment':
             self.add_comment()
+        elif key == 'cam_settings':
+            self.cam_manager.open_settings()
 
     def handle_dialog_result(self, dialog):
         if dialog.type == 'comment':
@@ -227,6 +240,12 @@ class AlphaDeepCaptureApp:
                 
         self.image_count += captured
         print(f"Captured {captured} frames.")
+        for i, stream in enumerate(self.cam_manager.streams):
+            if stream.cap.isOpened():
+                w = int(stream.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+                h = int(stream.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+                fps = stream.cap.get(cv2.CAP_PROP_FPS)
+                print(f"  Camera {i} ({stream.name}): {w}x{h} @ {fps} FPS")
 
     def start_auto_capture(self):
         if not self.current_sample_dir:
@@ -470,7 +489,7 @@ class AlphaDeepCaptureApp:
             btn.draw(self.screen)
             
         # Status Text
-        status_y = self.buttons['comment'].rect.bottom + 30
+        status_y = self.buttons['cam_settings'].rect.bottom + 30
         if self.current_sample_dir:
             path_str = self.current_sample_dir.name
             info_str = f"{path_str} ({self.image_count} imgs)"
