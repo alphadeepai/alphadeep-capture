@@ -1,3 +1,4 @@
+import copy
 import os
 import yaml
 from pathlib import Path
@@ -10,6 +11,7 @@ DEFAULT_CONFIG = {
         {"id": 3, "name": "Camera 4", "save_full_res": False}
     ],
     "fps": 30,
+    "fullscreen": False,
     "samples_dir": str(Path.home() / "alphadeep_samples"),
     "alphadeep_session": "",
     "alphadeep_adapter": "zero_adapter",
@@ -21,10 +23,28 @@ DEFAULT_CONFIG = {
     "capture_resolution": [640, 480],
     "autocapture": {
         "length": 2.0,
-        "period": 0.5
+        "period": 0.5,
+        "new_sample_on_start": True
+    },
+    "toast": {
+        "duration": 0.5,
+        "font_size": 240
+    },
+    "keybindings": {
+        "auto_capture": "PAGE_DOWN",
+        "cycle_class": "PAGE_UP"
     },
     "debug": False
 }
+
+def _deep_merge(default: dict, override: dict) -> dict:
+    merged = copy.deepcopy(default)
+    for key, value in override.items():
+        if key in merged and isinstance(merged[key], dict) and isinstance(value, dict):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
 
 def get_config_path() -> Path:
     xdg_config_home = os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))
@@ -38,17 +58,15 @@ def load_config() -> dict:
         with open(config_path, "r") as f:
             try:
                 user_config = yaml.safe_load(f)
-                if user_config:
-                    # Merge with default config
-                    merged = DEFAULT_CONFIG.copy()
-                    merged.update(user_config)
-                    return merged
+                if isinstance(user_config, dict):
+                    return _deep_merge(DEFAULT_CONFIG, user_config)
             except yaml.YAMLError as e:
                 print(f"Error loading config: {e}")
                 
     # If not exists or error, save and return default
-    save_config(DEFAULT_CONFIG)
-    return DEFAULT_CONFIG.copy()
+    default_copy = copy.deepcopy(DEFAULT_CONFIG)
+    save_config(default_copy)
+    return default_copy
 
 def save_config(config: dict):
     config_path = get_config_path()

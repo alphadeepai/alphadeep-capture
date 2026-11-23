@@ -31,6 +31,7 @@ cameras:
     name: Camera 2
 
 fps: 30
+fullscreen: false
 samples_dir: ~/alphadeep_samples
 
 # AlphaDeep API Configuration
@@ -58,10 +59,21 @@ capture_resolution: [640, 480]
 
 # Auto Capture configuration
 autocapture:
-  length: 2.0    # Total duration (in seconds) to run auto capture
-  period: 0.5    # Trigger frequency (in seconds) between captures
+  length: 2.0               # Total duration (in seconds) to run auto capture
+  period: 0.5               # Trigger frequency (in seconds) between captures
+  new_sample_on_start: true # Create a new sample automatically when auto capture starts
 
-# Enable verbose console output for debugging API responses
+# Full-screen toast notification configuration
+toast:
+  duration: 0.5             # Default notification display duration (in seconds)
+  font_size: 240            # Target font size for toast text (auto-scales down to fit)
+
+# Keyboard / Presenter shortcuts (set debug: true to log pressed key names)
+keybindings:
+  auto_capture: "PAGE_DOWN"
+  cycle_class: "PAGE_UP"
+
+# Enable verbose console output for debugging API responses and keypresses
 debug: true
 ```
 

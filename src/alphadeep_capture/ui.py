@@ -1,6 +1,114 @@
 import pygame
 import base64
 import io
+import time
+
+
+# High-contrast presets: (bg_rgb, text_rgb)
+TOAST_PRESETS = {
+    "info": ((0, 102, 204), (255, 255, 255)),
+    "warning": ((245, 180, 0), (15, 15, 15)),
+    "error": ((200, 25, 25), (255, 255, 255)),
+    "success": ((20, 150, 55), (255, 255, 255)),
+}
+
+
+class ToastOverlay:
+    def __init__(self, default_duration: float = 0.5, font_size: int = 240):
+        self.default_duration = max(0.05, float(default_duration))
+        self.font_size = max(24, int(font_size))
+        self.message = None
+        self.level = "info"
+        self.end_time = 0.0
+        self._cache_key = None
+        self._cached_lines = []
+
+    def show(self, message: str, level: str = "info", duration: float = None):
+        self.message = str(message).upper()
+        self.level = level if level in TOAST_PRESETS else "info"
+        dur = self.default_duration if duration is None else max(0.05, float(duration))
+        self.end_time = time.monotonic() + dur
+        self._cache_key = None
+
+    def is_active(self) -> bool:
+        return self.message is not None and time.monotonic() < self.end_time
+
+    @staticmethod
+    def _wrap_text(text: str, font: pygame.font.Font, max_width: int) -> list:
+        words = text.split()
+        if not words:
+            return [text]
+        lines = []
+        current = words[0]
+        for word in words[1:]:
+            candidate = f"{current} {word}"
+            if font.size(candidate)[0] <= max_width:
+                current = candidate
+            else:
+                lines.append(current)
+                current = word
+        lines.append(current)
+        return lines
+
+    def _render_lines(self, text: str, text_color: tuple, max_w: int, max_h: int) -> list:
+        start_size = self.font_size
+        min_size = 24
+        chosen_font = None
+        chosen_lines = [text]
+
+        mono_fonts = "JetBrains Mono, DejaVu Sans Mono, Liberation Mono, Consolas, Courier New, monospace"
+        for size in range(start_size, min_size - 1, -8):
+            font = pygame.font.SysFont(mono_fonts, size, bold=True)
+            lines = self._wrap_text(text, font, max_w)
+            widest = max(font.size(line)[0] for line in lines)
+            line_h = font.get_linesize()
+            total_h = line_h * len(lines)
+            if widest <= max_w and total_h <= max_h:
+                chosen_font = font
+                chosen_lines = lines
+                break
+
+        if chosen_font is None:
+            chosen_font = pygame.font.SysFont(mono_fonts, min_size, bold=True)
+            chosen_lines = self._wrap_text(text, chosen_font, max_w)
+
+        return [chosen_font.render(line, True, text_color) for line in chosen_lines]
+
+    def draw(self, surface: pygame.Surface):
+        if not self.is_active():
+            return
+
+        surf_w, surf_h = surface.get_size()
+        bg_color, text_color = TOAST_PRESETS.get(self.level, TOAST_PRESETS["info"])
+
+        # Semi-transparent full-screen backdrop
+        backdrop = pygame.Surface((surf_w, surf_h), pygame.SRCALPHA)
+        backdrop.fill((0, 0, 0, 140))
+        surface.blit(backdrop, (0, 0))
+
+        # 85% screen overlay card
+        card_w = int(surf_w * 0.85)
+        card_h = int(surf_h * 0.85)
+        card_rect = pygame.Rect(0, 0, card_w, card_h)
+        card_rect.center = surface.get_rect().center
+
+        card_surf = pygame.Surface((card_w, card_h), pygame.SRCALPHA)
+        pygame.draw.rect(card_surf, (*bg_color, 238), card_surf.get_rect())
+        surface.blit(card_surf, card_rect.topleft)
+
+        cache_key = (self.message, self.level, card_w, card_h)
+        if self._cache_key != cache_key:
+            self._cached_lines = self._render_lines(
+                self.message, text_color, int(card_w * 0.88), int(card_h * 0.80)
+            )
+            self._cache_key = cache_key
+
+        total_h = sum(s.get_height() for s in self._cached_lines) + max(0, len(self._cached_lines) - 1) * 12
+        y = card_rect.centery - total_h // 2
+        for line_surf in self._cached_lines:
+            x = card_rect.centerx - line_surf.get_width() // 2
+            surface.blit(line_surf, (x, y))
+            y += line_surf.get_height() + 12
 
 
 class Button:

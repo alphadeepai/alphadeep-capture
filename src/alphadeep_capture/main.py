@@ -19,7 +19,44 @@ import concurrent.futures
 
 from .config import load_config, save_config
 from .camera import CameraManager
-from .ui import Button, ConfirmDialog, CommentDialog, DetectionDialog, MessageDialog
+from .ui import Button, ConfirmDialog, CommentDialog, DetectionDialog, MessageDialog, ToastOverlay
+
+KEY_ALIASES = {
+    "page_up": pygame.K_PAGEUP,
+    "pageup": pygame.K_PAGEUP,
+    "pgup": pygame.K_PAGEUP,
+    "page_down": pygame.K_PAGEDOWN,
+    "pagedown": pygame.K_PAGEDOWN,
+    "pgdn": pygame.K_PAGEDOWN,
+    "esc": pygame.K_ESCAPE,
+    "enter": pygame.K_RETURN,
+}
+
+
+def resolve_key(key_name):
+    if not key_name:
+        return None
+    raw = str(key_name).strip()
+    if not raw:
+        return None
+
+    lower = raw.lower()
+    if lower in KEY_ALIASES:
+        return KEY_ALIASES[lower]
+
+    for candidate in (lower, lower.replace("_", " ")):
+        try:
+            return pygame.key.key_code(candidate)
+        except ValueError:
+            pass
+
+    upper = raw.upper()
+    for attr in (f"K_{upper}", f"K_{upper.replace('_', '')}", f"K_{lower}"):
+        if hasattr(pygame, attr):
+            return getattr(pygame, attr)
+
+    print(f"Warning: Unrecognized keybinding '{key_name}' in config.yaml")
+    return None
 
 # Colors
 BG_COLOR = (30, 30, 30)
@@ -56,11 +93,16 @@ class AlphaDeepCaptureApp:
         print("Starting with configuration:")
         pprint.pprint(self.config)
         
-        self.screen_width = 1600
-        self.screen_height = 1000
-        self.screen = pygame.display.set_mode(
-            (self.screen_width, self.screen_height), 
-            pygame.RESIZABLE)
+        self.fullscreen = bool(self.config.get("fullscreen", False))
+        if self.fullscreen:
+            self.screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+            self.screen_width, self.screen_height = self.screen.get_size()
+        else:
+            self.screen_width = 1600
+            self.screen_height = 1000
+            self.screen = pygame.display.set_mode(
+                (self.screen_width, self.screen_height), 
+                pygame.RESIZABLE)
         pygame.display.set_caption(f"AlphaDeep Capture v{__version__}")
         
         self.clock = pygame.time.Clock()
@@ -79,11 +121,23 @@ class AlphaDeepCaptureApp:
         
         self.current_sample_dir = None
         self.image_count = 0
+        self.current_comment = ""
+        self.current_class_index = -1
         
         self.auto_capture_active = False
         self.auto_capture_end_time = 0
         self.last_auto_capture_time = 0
         self.auto_capture_period = 0
+        
+        toast_cfg = self.config.get("toast", {})
+        self.toast = ToastOverlay(
+            default_duration=float(toast_cfg.get("duration", 0.5)),
+            font_size=int(toast_cfg.get("font_size", 240)),
+        )
+        
+        kb_cfg = self.config.get("keybindings", {})
+        self.key_auto_capture = resolve_key(kb_cfg.get("auto_capture", "PAGE_DOWN"))
+        self.key_cycle_class = resolve_key(kb_cfg.get("cycle_class", "PAGE_UP"))
         
         self.active_dialog = None
         
@@ -130,8 +184,19 @@ class AlphaDeepCaptureApp:
                 self.screen_width = event.w
                 self.screen_height = event.h
             elif event.type == pygame.KEYDOWN:
-                if (event.key == pygame.K_f or event.key == pygame.K_F11) and not self.active_dialog:
-                    pygame.display.toggle_fullscreen()
+                if self.config.get("debug", False):
+                    print(
+                        f"[DEBUG] Key pressed: name={pygame.key.name(event.key)!r}, "
+                        f"key={event.key}, unicode={event.unicode!r}"
+                    )
+                if not self.active_dialog:
+                    if event.key == pygame.K_f or event.key == pygame.K_F11:
+                        pygame.display.toggle_fullscreen()
+                        self.screen_width, self.screen_height = self.screen.get_size()
+                    elif self.key_auto_capture is not None and event.key == self.key_auto_capture:
+                        self.start_auto_capture()
+                    elif self.key_cycle_class is not None and event.key == self.key_cycle_class:
+                        self.cycle_class()
             
             if self.active_dialog:
                 self.active_dialog.handle_event(event)
@@ -191,8 +256,12 @@ class AlphaDeepCaptureApp:
     def handle_dialog_result(self, dialog):
         if dialog.type == 'comment':
             if dialog.result is not None:
+                comment_text = dialog.result.strip()
                 with open(self.current_sample_dir / "comment.txt", "w") as f:
                     f.write(dialog.result + "\n")
+                self.current_comment = comment_text
+                classes = self.get_cycle_classes()
+                self.current_class_index = classes.index(comment_text) if comment_text in classes else -1
 
     def get_base_dir(self):
         d = Path(self.config.get("samples_dir", str(Path.home() / "alphadeep_samples")))
@@ -205,6 +274,8 @@ class AlphaDeepCaptureApp:
         self.current_sample_dir = base / f"sample_{ts}"
         self.current_sample_dir.mkdir(parents=True, exist_ok=True)
         self.image_count = 0
+        self.current_comment = ""
+        self.current_class_index = -1
         print(f"Created new sample at {self.current_sample_dir}")
 
     def capture_sample(self):
@@ -247,12 +318,43 @@ class AlphaDeepCaptureApp:
                 fps = stream.cap.get(cv2.CAP_PROP_FPS)
                 print(f"  Camera {i} ({stream.name}): {w}x{h} @ {fps} FPS")
 
-    def start_auto_capture(self):
-        if not self.current_sample_dir:
-            print("No active sample. Please create a new sample first.")
+    def get_cycle_classes(self):
+        configured = self.config.get("alphadeep_classes", [])
+        if not configured:
+            return []
+        classes = [str(c) for c in configured]
+        if "UNKNOWN" not in classes:
+            classes.append("UNKNOWN")
+        return classes
+
+    def cycle_class(self):
+        classes = self.get_cycle_classes()
+        if not classes:
             return
-            
+
+        if not self.current_sample_dir:
+            self.toast.show("NO ACTIVE SAMPLE", level="warning")
+            return
+
+        self.current_class_index = (self.current_class_index + 1) % len(classes)
+        selected_class = classes[self.current_class_index]
+
+        with open(self.current_sample_dir / "comment.txt", "w") as f:
+            f.write(selected_class + "\n")
+
+        self.current_comment = selected_class
+        level = "warning" if selected_class == "UNKNOWN" else "info"
+        self.toast.show(selected_class, level=level)
+        print(f"Selected class '{selected_class}' written to {self.current_sample_dir / 'comment.txt'}")
+
+    def start_auto_capture(self):
+        if self.auto_capture_active:
+            return
+
         ac_config = self.config.get("autocapture", {})
+        if ac_config.get("new_sample_on_start", True) or not self.current_sample_dir:
+            self.new_sample()
+
         length = float(ac_config.get("length", 2.0))
         self.auto_capture_period = float(ac_config.get("period", 0.5))
         
@@ -262,6 +364,7 @@ class AlphaDeepCaptureApp:
         
         self.buttons['capture'].is_disabled = True
         self.buttons['auto_capture'].is_disabled = True
+        self.toast.show("AUTOCAPTURE START", level="info")
 
     def preview_sample(self):
         if not self.current_sample_dir:
@@ -501,8 +604,26 @@ class AlphaDeepCaptureApp:
             text_surf = pygame.transform.smoothscale(text_surf, (right_width - 40, text_surf.get_height()))
         self.screen.blit(text_surf, (left_width + 20, status_y))
 
+        # Persistent Class / Comment label
+        comment_y = status_y + text_surf.get_height() + 10
+        if self.current_comment:
+            comment_str = f"Class: {self.current_comment}"
+            comment_color = (255, 215, 0) if self.current_comment == "UNKNOWN" else (120, 220, 255)
+        else:
+            comment_str = "Class: -"
+            comment_color = (150, 150, 150)
+        comment_surf = self.font_medium.render(comment_str, True, comment_color)
+        if comment_surf.get_width() > right_width - 40:
+            scale = (right_width - 40) / comment_surf.get_width()
+            comment_surf = pygame.transform.smoothscale(
+                comment_surf, (right_width - 40, max(1, int(comment_surf.get_height() * scale)))
+            )
+        self.screen.blit(comment_surf, (left_width + 20, comment_y))
+
         if self.active_dialog:
             self.active_dialog.draw(self.screen)
+
+        self.toast.draw(self.screen)
 
         pygame.display.flip()
 
@@ -574,6 +695,7 @@ class AlphaDeepCaptureApp:
                     self.buttons['auto_capture'].text = "Auto Capture"
                     self.buttons['capture'].is_disabled = False
                     self.buttons['auto_capture'].is_disabled = False
+                    self.toast.show("AUTOCAPTURE DONE", level="success")
             
             self.draw()
             self.clock.tick(self.fps)
