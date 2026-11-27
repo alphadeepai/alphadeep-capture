@@ -38,6 +38,8 @@ samples_dir: ~/alphadeep_samples
 alphadeep_session: "your_session_id"
 alphadeep_adapter: "zero_adapter"
 alphadeep_api_key: "your_api_key_here"
+alphadeep_auto_upload: false
+alphadeep_upload_full_res: false
 
 # Set the AI task. Supported values: 
 # "detection", "segmentation", "classification", "ocr", "captioning"

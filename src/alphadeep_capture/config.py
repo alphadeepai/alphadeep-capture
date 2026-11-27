@@ -17,6 +17,8 @@ DEFAULT_CONFIG = {
     "alphadeep_adapter": "zero_adapter",
     "alphadeep_task": "",
     "alphadeep_api_key": "",
+    "alphadeep_auto_upload": False,
+    "alphadeep_upload_full_res": False,
     "alphadeep_classes": [],
     "alphadeep_workers": 4,
     "alphadeep_resolution": 448,

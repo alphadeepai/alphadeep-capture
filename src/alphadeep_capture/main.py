@@ -1,9 +1,11 @@
 import os
+import io
 import math
 import subprocess
 import time
 import datetime
 import base64
+from contextlib import ExitStack
 from pathlib import Path
 import pygame
 import cv2
@@ -158,6 +160,16 @@ class AlphaDeepCaptureApp:
         self.logo_img = None
         self.pending_detections = None
         self.pending_message = None
+        self.pending_toast = None
+
+        self.upload_lock = threading.Lock()
+        self.upload_in_flight = 0
+        self.upload_executor = concurrent.futures.ThreadPoolExecutor(
+            max_workers=2, thread_name_prefix="alphadeep-upload"
+        )
+        self.comment_upload_executor = concurrent.futures.ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="alphadeep-comment-upload"
+        )
         
         for path in [Path("logo.png"), Path(__file__).parent / "logo.png"]:
             if path.exists():
@@ -262,6 +274,11 @@ class AlphaDeepCaptureApp:
                             self.focused_camera_index = cam_idx
                         break
         
+        if self.pending_toast is not None:
+            toast_msg, toast_lvl = self.pending_toast
+            self.pending_toast = None
+            self.toast.show(toast_msg, level=toast_lvl)
+
         if not self.active_dialog:
             mouse_pos = pygame.mouse.get_pos()
             for btn in self.buttons.values():
@@ -309,8 +326,7 @@ class AlphaDeepCaptureApp:
         if dialog.type == 'comment':
             if dialog.result is not None:
                 comment_text = dialog.result.strip()
-                with open(self.current_sample_dir / "comment.txt", "w") as f:
-                    f.write(dialog.result + "\n")
+                self._save_and_upload_comment(dialog.result)
                 self.current_comment = comment_text
                 classes = self.get_cycle_classes()
                 self.current_class_index = classes.index(comment_text) if comment_text in classes else -1
@@ -345,6 +361,8 @@ class AlphaDeepCaptureApp:
             
         frames = self.cam_manager.get_frames()
         captured = 0
+        saved_for_upload = []
+        upload_full_res = bool(self.config.get("alphadeep_upload_full_res", False))
         now_str = datetime.datetime.now().isoformat().replace(":", "-")
         for i, frame in enumerate(frames):
             if frame is not None:
@@ -360,6 +378,7 @@ class AlphaDeepCaptureApp:
                 cap_res = self.config.get("capture_resolution", [640, 480])
                 cap_w, cap_h = cap_res[0], cap_res[1]
                 
+                full_filepath = None
                 if save_full:
                     print(frame_bgr.shape)
                     full_filepath = self.current_sample_dir / f"cam{i}_{now_str}_full.jpg"
@@ -368,6 +387,9 @@ class AlphaDeepCaptureApp:
                 # save the standard downscaled image
                 resized = cv2.resize(frame_bgr, (cap_w, cap_h))
                 cv2.imwrite(str(filepath), resized)
+
+                upload_target = full_filepath if (upload_full_res and full_filepath is not None) else filepath
+                saved_for_upload.append((f"{self.current_sample_dir.name}_{upload_target.name}", upload_target))
                 captured += 1
                 
         self.image_count += captured
@@ -378,6 +400,99 @@ class AlphaDeepCaptureApp:
                 h = int(stream.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
                 fps = stream.cap.get(cv2.CAP_PROP_FPS)
                 print(f"  Camera {i} ({stream.name}): {w}x{h} @ {fps} FPS")
+
+        if saved_for_upload and self.config.get("alphadeep_auto_upload", False):
+            self._enqueue_upload(saved_for_upload)
+
+    def _enqueue_upload(self, file_entries):
+        session = self.config.get("alphadeep_session", "")
+        api_key = self.config.get("alphadeep_api_key", "")
+        if not session or not api_key:
+            print("Auto-upload skipped: alphadeep_session and alphadeep_api_key must be configured.")
+            return
+
+        with self.upload_lock:
+            self.upload_in_flight += 1
+        self.upload_executor.submit(self._upload_files_worker, file_entries, session, api_key)
+
+    def _handle_upload_response(self, resp, item_desc, session):
+        debug = self.config.get("debug", False)
+        if debug:
+            print(f"[DEBUG] Upload response ({item_desc}): Status {resp.status_code}")
+            print(f"[DEBUG] Upload body: {resp.text}")
+
+        if resp.status_code == 200:
+            print(f"Uploaded {item_desc} to session {session}.")
+        elif resp.status_code == 401:
+            print("Upload failed (401 Unauthorized): invalid or missing API key.")
+            self.pending_toast = ("UPLOAD ERROR: INVALID API KEY", "error")
+        elif resp.status_code == 403:
+            print(f"Upload failed (403 Forbidden): token does not own session '{session}'.")
+            self.pending_toast = ("UPLOAD ERROR: FORBIDDEN", "error")
+        elif resp.status_code == 404:
+            print(f"Upload failed (404 Not Found): session '{session}' not found.")
+            self.pending_toast = ("UPLOAD ERROR: SESSION NOT FOUND", "error")
+        elif resp.status_code == 400:
+            print(f"Upload failed (400 Bad Request): {resp.text}")
+            self.pending_toast = ("UPLOAD ERROR: BAD REQUEST", "error")
+        else:
+            print(f"Upload failed with status {resp.status_code}: {resp.text}")
+            self.pending_toast = (f"UPLOAD ERROR ({resp.status_code})", "error")
+
+    def _upload_files_worker(self, file_entries, session, api_key):
+        url = f"https://agent.alphadeep.ai/api/v1/sessions/{session}/upload"
+        headers = {"Authorization": f"Bearer {api_key}"}
+
+        try:
+            with ExitStack() as stack:
+                files = [
+                    ("files", (upload_name, stack.enter_context(open(path, "rb")), "image/jpeg"))
+                    for upload_name, path in file_entries
+                ]
+                resp = requests.post(url, headers=headers, files=files, timeout=30)
+
+            self._handle_upload_response(resp, f"{len(file_entries)} image(s)", session)
+        except Exception as e:
+            print(f"Upload error: {e}")
+            self.pending_toast = ("UPLOAD FAILED", "error")
+        finally:
+            with self.upload_lock:
+                self.upload_in_flight = max(0, self.upload_in_flight - 1)
+
+    def _save_and_upload_comment(self, comment_text: str):
+        if not self.current_sample_dir:
+            return
+        content = comment_text + "\n"
+        with open(self.current_sample_dir / "comment.txt", "w") as f:
+            f.write(content)
+
+        if self.config.get("alphadeep_auto_upload", False):
+            session = self.config.get("alphadeep_session", "")
+            api_key = self.config.get("alphadeep_api_key", "")
+            if not session or not api_key:
+                print("Auto-upload skipped: alphadeep_session and alphadeep_api_key must be configured.")
+                return
+            upload_name = f"{self.current_sample_dir.name}_comment.txt"
+            with self.upload_lock:
+                self.upload_in_flight += 1
+            self.comment_upload_executor.submit(
+                self._upload_comment_worker, upload_name, content.encode("utf-8"), session, api_key
+            )
+
+    def _upload_comment_worker(self, upload_name, content_bytes, session, api_key):
+        url = f"https://agent.alphadeep.ai/api/v1/sessions/{session}/upload"
+        headers = {"Authorization": f"Bearer {api_key}"}
+
+        try:
+            files = [("files", (upload_name, io.BytesIO(content_bytes), "text/plain"))]
+            resp = requests.post(url, headers=headers, files=files, timeout=30)
+            self._handle_upload_response(resp, upload_name, session)
+        except Exception as e:
+            print(f"Comment upload error: {e}")
+            self.pending_toast = ("UPLOAD FAILED", "error")
+        finally:
+            with self.upload_lock:
+                self.upload_in_flight = max(0, self.upload_in_flight - 1)
 
     def get_cycle_classes(self):
         configured = self.config.get("alphadeep_classes", [])
@@ -400,8 +515,7 @@ class AlphaDeepCaptureApp:
         self.current_class_index = (self.current_class_index + 1) % len(classes)
         selected_class = classes[self.current_class_index]
 
-        with open(self.current_sample_dir / "comment.txt", "w") as f:
-            f.write(selected_class + "\n")
+        self._save_and_upload_comment(selected_class)
 
         self.current_comment = selected_class
         level = "warning" if selected_class == "UNKNOWN" else "info"
@@ -690,6 +804,15 @@ class AlphaDeepCaptureApp:
         comment_surf = self._fit_surface(self.font_medium.render(comment_str, True, comment_color), max_text_w)
         self.screen.blit(comment_surf, (left_width + 12, comment_y))
 
+        with self.upload_lock:
+            uploading = self.upload_in_flight > 0
+        if uploading:
+            upload_y = comment_y + comment_surf.get_height() + 6
+            upload_surf = self._fit_surface(
+                self.font_small.render("Uploading...", True, (120, 190, 255)), max_text_w
+            )
+            self.screen.blit(upload_surf, (left_width + 12, upload_y))
+
         self.screen.set_clip(None)
 
         # Bottom-left large auto-capture countdown overlay
@@ -805,6 +928,8 @@ class AlphaDeepCaptureApp:
             self.draw()
             self.clock.tick(self.fps)
             
+        self.upload_executor.shutdown(wait=False)
+        self.comment_upload_executor.shutdown(wait=False)
         self.cam_manager.release()
         pygame.quit()
 
