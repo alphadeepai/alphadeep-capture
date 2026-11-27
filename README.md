@@ -59,9 +59,11 @@ capture_resolution: [640, 480]
 
 # Auto Capture configuration
 autocapture:
-  length: 2.0               # Total duration (in seconds) to run auto capture
-  period: 0.5               # Trigger frequency (in seconds) between captures
-  new_sample_on_start: true # Create a new sample automatically when auto capture starts
+  length: 2.0                  # Total duration (in seconds) to run auto capture
+  period: 0.5                  # Trigger frequency (in seconds) between captures
+  new_sample_on_start: true    # Create a new sample automatically when auto capture starts
+  show_countdown_overlay: true # Show a large countdown timer in the bottom-left corner
+  countdown_font_size: 120     # Font size for the bottom-left countdown overlay
 
 # Full-screen toast notification configuration
 toast:
@@ -96,3 +98,6 @@ alphadeep-capture
 * **Preview Sample**: Opens an interactive gallery overlay to view all images captured in the current sample.
 * **Analyze**: Sends the current sample to the AlphaDeep API for remote inference. Results are saved locally as `.json` and rendered interactively in the gallery (supports detection, segmentation, classification, OCR, and captioning).
 * **Comment**: Opens a dialog to attach text notes to the current sample (saved as `comment.txt`).
+* **Config**: Opens `config.yaml` in your default XDG text editor.
+* **Restart**: Prompts for confirmation and reboots the machine (`systemctl reboot`).
+* **Click-to-Focus Camera**: Click any camera feed in the grid to expand it across the full camera area; click again or press `ESC` to return to the grid (all cameras continue capturing in the background).

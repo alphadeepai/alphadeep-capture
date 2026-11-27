@@ -1,4 +1,6 @@
 import os
+import math
+import subprocess
 import time
 import datetime
 import base64
@@ -17,7 +19,7 @@ import threading
 import requests
 import concurrent.futures
 
-from .config import load_config, save_config
+from .config import load_config, save_config, get_config_path
 from .camera import CameraManager
 from .ui import Button, ConfirmDialog, CommentDialog, DetectionDialog, MessageDialog, ToastOverlay
 
@@ -128,6 +130,18 @@ class AlphaDeepCaptureApp:
         self.auto_capture_end_time = 0
         self.last_auto_capture_time = 0
         self.auto_capture_period = 0
+        self.auto_capture_remaining = 0.0
+
+        self.focused_camera_index = None
+        self.camera_cell_rects = []
+
+        ac_cfg = self.config.get("autocapture", {})
+        countdown_size = max(24, int(ac_cfg.get("countdown_font_size", 120)))
+        self.countdown_font = pygame.font.SysFont(
+            "JetBrains Mono, DejaVu Sans Mono, Liberation Mono, Consolas, Courier New, monospace",
+            countdown_size,
+            bold=True,
+        )
         
         toast_cfg = self.config.get("toast", {})
         self.toast = ToastOverlay(
@@ -165,15 +179,19 @@ class AlphaDeepCaptureApp:
         self.buttons['analyze'] = Button(0, 0, 10, 10, "Analyze", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
         self.buttons['comment'] = Button(0, 0, 10, 10, "Comment", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
         self.buttons['cam_settings'] = Button(0, 0, 10, 10, "Camera Settings", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
+        self.buttons['config'] = Button(0, 0, 10, 10, "Config", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
+        self.buttons['restart'] = Button(0, 0, 10, 10, "Restart", self.font_medium, (110, 35, 35), TEXT_COLOR, (175, 45, 45))
 
     def layout_buttons(self, panel_rect, start_y):
         padding = 20
         btn_width = panel_rect.width - padding * 2
-        btn_height = 60
-        
-        order = ['new_sample', 'capture', 'auto_capture', 'preview', 'analyze', 'comment', 'cam_settings']
+        order = ['new_sample', 'capture', 'auto_capture', 'preview', 'analyze', 'comment', 'cam_settings', 'config', 'restart']
+        gap = 12
+        avail_h = max(200, panel_rect.height - start_y - 110)
+        btn_height = min(56, max(32, (avail_h - gap * (len(order) - 1)) // len(order)))
+
         for i, key in enumerate(order):
-            y = start_y + i * (btn_height + 15)
+            y = start_y + i * (btn_height + gap)
             self.buttons[key].rect = pygame.Rect(panel_rect.x + padding, y, btn_width, btn_height)
 
     def handle_events(self):
@@ -190,7 +208,9 @@ class AlphaDeepCaptureApp:
                         f"key={event.key}, unicode={event.unicode!r}"
                     )
                 if not self.active_dialog:
-                    if event.key == pygame.K_f or event.key == pygame.K_F11:
+                    if event.key == pygame.K_ESCAPE and self.focused_camera_index is not None:
+                        self.focused_camera_index = None
+                    elif event.key == pygame.K_f or event.key == pygame.K_F11:
                         pygame.display.toggle_fullscreen()
                         self.screen_width, self.screen_height = self.screen.get_size()
                     elif self.key_auto_capture is not None and event.key == self.key_auto_capture:
@@ -226,9 +246,21 @@ class AlphaDeepCaptureApp:
                 self.pending_message = None
                 continue
             
+            clicked_button = False
             for key, btn in self.buttons.items():
                 if btn.handle_event(event):
                     self.on_button_click(key)
+                    clicked_button = True
+                    break
+
+            if not clicked_button and event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                for cam_idx, cell_rect in self.camera_cell_rects:
+                    if cell_rect.collidepoint(event.pos):
+                        if self.focused_camera_index == cam_idx:
+                            self.focused_camera_index = None
+                        else:
+                            self.focused_camera_index = cam_idx
+                        break
         
         if not self.active_dialog:
             mouse_pos = pygame.mouse.get_pos()
@@ -252,6 +284,26 @@ class AlphaDeepCaptureApp:
             self.add_comment()
         elif key == 'cam_settings':
             self.cam_manager.open_settings()
+        elif key == 'config':
+            self.open_config()
+        elif key == 'restart':
+            self.request_restart()
+
+    def open_config(self):
+        config_path = get_config_path()
+        try:
+            subprocess.Popen(["xdg-open", str(config_path)])
+        except Exception as e:
+            print(f"Failed to open config file {config_path}: {e}")
+            self.toast.show("FAILED TO OPEN CONFIG", level="error")
+
+    def request_restart(self):
+        self.active_dialog = ConfirmDialog(
+            540, 180, "Restart Machine",
+            "Are you sure you want to reboot the machine?",
+            self.font_medium, self.font_small
+        )
+        self.active_dialog.type = 'restart'
 
     def handle_dialog_result(self, dialog):
         if dialog.type == 'comment':
@@ -262,6 +314,15 @@ class AlphaDeepCaptureApp:
                 self.current_comment = comment_text
                 classes = self.get_cycle_classes()
                 self.current_class_index = classes.index(comment_text) if comment_text in classes else -1
+        elif dialog.type == 'restart':
+            if dialog.result is True:
+                print("Rebooting machine via systemctl reboot...")
+                self.cam_manager.release()
+                try:
+                    subprocess.Popen(["systemctl", "reboot"])
+                except Exception as e:
+                    print(f"Failed to reboot machine: {e}")
+                    self.toast.show("REBOOT FAILED", level="error")
 
     def get_base_dir(self):
         d = Path(self.config.get("samples_dir", str(Path.home() / "alphadeep_samples")))
@@ -359,11 +420,14 @@ class AlphaDeepCaptureApp:
         self.auto_capture_period = float(ac_config.get("period", 0.5))
         
         self.auto_capture_end_time = time.time() + length
+        self.auto_capture_remaining = length
         self.last_auto_capture_time = 0 # Force immediate first capture
         self.auto_capture_active = True
         
         self.buttons['capture'].is_disabled = True
         self.buttons['auto_capture'].is_disabled = True
+        self.buttons['auto_capture'].override_bg_color = (200, 25, 25)
+        self.buttons['auto_capture'].override_text_color = (255, 255, 255)
         self.toast.show("AUTOCAPTURE START", level="info")
 
     def preview_sample(self):
@@ -539,6 +603,16 @@ class AlphaDeepCaptureApp:
         )
         self.active_dialog.type = 'comment'
 
+    @staticmethod
+    def _fit_surface(surf, max_w):
+        max_w = max(1, int(max_w))
+        if surf.get_width() > max_w:
+            scale = max_w / surf.get_width()
+            return pygame.transform.smoothscale(
+                surf, (max_w, max(1, int(surf.get_height() * scale)))
+            )
+        return surf
+
     def draw(self):
         self.screen.fill(BG_COLOR)
         
@@ -549,19 +623,22 @@ class AlphaDeepCaptureApp:
         # Draw Camera Grid
         self.draw_camera_grid(pygame.Rect(0, 0, left_width, self.screen_height))
         
-        # Draw Right Panel
+        # Draw Right Panel (clipped so nothing can bleed onto the camera canvas)
         panel_rect = pygame.Rect(left_width, 0, right_width, self.screen_height)
         pygame.draw.rect(self.screen, PANEL_COLOR, panel_rect)
+        self.screen.set_clip(panel_rect)
+
+        max_text_w = max(20, right_width - 24)
         
         # Draw Logo and Text
         start_y = 20
         if self.logo_img:
-            max_w = right_width - 200
+            max_w = max(24, min(right_width - 40, int(right_width * 0.55)))
             img_w, img_h = self.logo_img.get_size()
             if img_w > max_w:
-                scale = max_w / img_w
-                img_w = int(img_w * scale)
-                img_h = int(img_h * scale)
+                scale = max_w / max(1, img_w)
+                img_w = max(1, int(img_w * scale))
+                img_h = max(1, int(img_h * scale))
                 scaled_logo = pygame.transform.smoothscale(self.logo_img, (img_w, img_h))
             else:
                 scaled_logo = self.logo_img
@@ -570,14 +647,14 @@ class AlphaDeepCaptureApp:
             self.screen.blit(scaled_logo, (logo_x, start_y))
             start_y += img_h + 10
         else:
-            logo_rect = pygame.Rect(left_width + 20, start_y, right_width - 40, 50)
+            logo_rect = pygame.Rect(left_width + 12, start_y, max_text_w, 50)
             draw_gradient_text(self.screen, "AlphaDeep", self.font_large, logo_rect, (0, 191, 255), ACCENT_COLOR)
             start_y += 60
             
-        # Draw Subtitles
-        text1 = self.font_medium.render("AlphaDeep Capture", True, (255, 255, 255))
-        text2 = self.font_small.render("For Internal Use only", True, (200, 200, 200))
-        text3 = self.font_small.render("AlphaDeep Inc. DE, USA", True, (150, 150, 150))
+        # Draw Subtitles (proportionally scaled to fit narrow panels)
+        text1 = self._fit_surface(self.font_medium.render("AlphaDeep Capture", True, (255, 255, 255)), max_text_w)
+        text2 = self._fit_surface(self.font_small.render("For Internal Use only", True, (200, 200, 200)), max_text_w)
+        text3 = self._fit_surface(self.font_small.render("AlphaDeep Inc. DE, USA", True, (150, 150, 150)), max_text_w)
         
         self.screen.blit(text1, (left_width + (right_width - text1.get_width()) // 2, start_y))
         start_y += text1.get_height() + 5
@@ -592,17 +669,15 @@ class AlphaDeepCaptureApp:
             btn.draw(self.screen)
             
         # Status Text
-        status_y = self.buttons['cam_settings'].rect.bottom + 30
+        status_y = self.buttons['restart'].rect.bottom + 20
         if self.current_sample_dir:
             path_str = self.current_sample_dir.name
             info_str = f"{path_str} ({self.image_count} imgs)"
         else:
             info_str = "No active sample"
             
-        text_surf = self.font_small.render(info_str, True, (200, 200, 200))
-        if text_surf.get_width() > right_width - 40:
-            text_surf = pygame.transform.smoothscale(text_surf, (right_width - 40, text_surf.get_height()))
-        self.screen.blit(text_surf, (left_width + 20, status_y))
+        text_surf = self._fit_surface(self.font_small.render(info_str, True, (200, 200, 200)), max_text_w)
+        self.screen.blit(text_surf, (left_width + 12, status_y))
 
         # Persistent Class / Comment label
         comment_y = status_y + text_surf.get_height() + 10
@@ -612,13 +687,22 @@ class AlphaDeepCaptureApp:
         else:
             comment_str = "Class: -"
             comment_color = (150, 150, 150)
-        comment_surf = self.font_medium.render(comment_str, True, comment_color)
-        if comment_surf.get_width() > right_width - 40:
-            scale = (right_width - 40) / comment_surf.get_width()
-            comment_surf = pygame.transform.smoothscale(
-                comment_surf, (right_width - 40, max(1, int(comment_surf.get_height() * scale)))
-            )
-        self.screen.blit(comment_surf, (left_width + 20, comment_y))
+        comment_surf = self._fit_surface(self.font_medium.render(comment_str, True, comment_color), max_text_w)
+        self.screen.blit(comment_surf, (left_width + 12, comment_y))
+
+        self.screen.set_clip(None)
+
+        # Bottom-left large auto-capture countdown overlay
+        if self.auto_capture_active and self.config.get("autocapture", {}).get("show_countdown_overlay", True):
+            cd_text = f"{self.auto_capture_remaining:.1f}S"
+            cd_surf = self.countdown_font.render(cd_text, True, (255, 255, 255))
+            pad_x, pad_y = 28, 16
+            box_w = cd_surf.get_width() + pad_x * 2
+            box_h = cd_surf.get_height() + pad_y * 2
+            box_surf = pygame.Surface((box_w, box_h), pygame.SRCALPHA)
+            box_surf.fill((200, 25, 25, 230))
+            box_surf.blit(cd_surf, (pad_x, pad_y))
+            self.screen.blit(box_surf, (20, self.screen_height - box_h - 20))
 
         if self.active_dialog:
             self.active_dialog.draw(self.screen)
@@ -627,54 +711,71 @@ class AlphaDeepCaptureApp:
 
         pygame.display.flip()
 
+    def _draw_camera_cell(self, cam_idx, frame, cell_rect, focused=False):
+        x, y, cell_width, cell_height = cell_rect.x, cell_rect.y, cell_rect.width, cell_rect.height
+        cam_name = self.cam_manager.streams[cam_idx].name
+        label_text = f"{cam_name} (Click or ESC to exit)" if focused else cam_name
+
+        if frame is not None:
+            # Transpose and flip for Pygame
+            surf = pygame.surfarray.make_surface(np.rot90(frame))
+            surf = pygame.transform.flip(surf, True, False)
+
+            # Preserve aspect ratio
+            img_w, img_h = surf.get_size()
+            scale = min(cell_width / max(1, img_w), cell_height / max(1, img_h))
+            new_w = int(img_w * scale)
+            new_h = int(img_h * scale)
+
+            surf = pygame.transform.smoothscale(surf, (new_w, new_h))
+
+            # Center inside the cell
+            draw_x = x + (cell_width - new_w) // 2
+            draw_y = y + (cell_height - new_h) // 2
+
+            self.screen.blit(surf, (draw_x, draw_y))
+
+            # Draw label
+            label = self.font_small.render(label_text, True, (255, 255, 255))
+            self.screen.blit(label, (x + 10, y + 10))
+        else:
+            # Draw placeholder if no frame
+            pygame.draw.rect(self.screen, (20, 20, 20), (x + 2, y + 2, max(1, cell_width - 4), max(1, cell_height - 4)))
+            wait_text = f"Waiting for {label_text}..."
+            label = self.font_small.render(wait_text, True, (150, 150, 150))
+            self.screen.blit(label, (x + 10, y + 10))
+
     def draw_camera_grid(self, rect):
         frames = self.cam_manager.get_frames()
         num_cams = len(frames)
+        self.camera_cell_rects = []
         if num_cams == 0:
             return
-            
-        # 2x2 grid
-        cell_width = rect.width // 2
-        cell_height = rect.height // 2
-        
-        positions = [
-            (rect.x, rect.y),
-            (rect.x + cell_width, rect.y),
-            (rect.x, rect.y + cell_height),
-            (rect.x + cell_width, rect.y + cell_height)
-        ]
-        
+
+        if self.focused_camera_index is not None:
+            if 0 <= self.focused_camera_index < num_cams:
+                self.camera_cell_rects.append((self.focused_camera_index, rect))
+                self._draw_camera_cell(self.focused_camera_index, frames[self.focused_camera_index], rect, focused=True)
+                return
+            self.focused_camera_index = None
+
+        # Dynamic grid supporting any number of cameras
+        cols = math.ceil(math.sqrt(num_cams))
+        rows = math.ceil(num_cams / cols)
+        cell_width = rect.width // cols
+        cell_height = rect.height // rows
+
         for i, frame in enumerate(frames):
-            if i >= 4:
-                break
-            x, y = positions[i]
-            if frame is not None:
-                # Transpose and flip for Pygame
-                surf = pygame.surfarray.make_surface(np.rot90(frame))
-                surf = pygame.transform.flip(surf, True, False)
-                
-                # Preserve aspect ratio
-                img_w, img_h = surf.get_size()
-                scale = min(cell_width / max(1, img_w), cell_height / max(1, img_h))
-                new_w = int(img_w * scale)
-                new_h = int(img_h * scale)
-                
-                surf = pygame.transform.smoothscale(surf, (new_w, new_h))
-                
-                # Center inside the cell
-                draw_x = x + (cell_width - new_w) // 2
-                draw_y = y + (cell_height - new_h) // 2
-                
-                self.screen.blit(surf, (draw_x, draw_y))
-                
-                # Draw label
-                label = self.font_small.render(self.cam_manager.streams[i].name, True, (255, 255, 255))
-                self.screen.blit(label, (x + 10, y + 10))
-            else:
-                # Draw placeholder if no frame
-                pygame.draw.rect(self.screen, (20, 20, 20), (positions[i][0]+2, positions[i][1]+2, cell_width-4, cell_height-4))
-                label = self.font_small.render(f"Waiting for {self.cam_manager.streams[i].name}...", True, (150, 150, 150))
-                self.screen.blit(label, (positions[i][0] + 10, positions[i][1] + 10))
+            col = i % cols
+            row = i // cols
+            cell_rect = pygame.Rect(
+                rect.x + col * cell_width,
+                rect.y + row * cell_height,
+                cell_width,
+                cell_height,
+            )
+            self.camera_cell_rects.append((i, cell_rect))
+            self._draw_camera_cell(i, frame, cell_rect, focused=False)
 
     def run(self):
         running = True
@@ -684,6 +785,7 @@ class AlphaDeepCaptureApp:
             if self.auto_capture_active:
                 now = time.time()
                 remaining = max(0.0, self.auto_capture_end_time - now)
+                self.auto_capture_remaining = remaining
                 
                 if remaining > 0:
                     self.buttons['auto_capture'].text = f"Capturing... {remaining:.1f}s"
@@ -692,9 +794,12 @@ class AlphaDeepCaptureApp:
                         self.last_auto_capture_time = now
                 else:
                     self.auto_capture_active = False
+                    self.auto_capture_remaining = 0.0
                     self.buttons['auto_capture'].text = "Auto Capture"
                     self.buttons['capture'].is_disabled = False
                     self.buttons['auto_capture'].is_disabled = False
+                    self.buttons['auto_capture'].override_bg_color = None
+                    self.buttons['auto_capture'].override_text_color = None
                     self.toast.show("AUTOCAPTURE DONE", level="success")
             
             self.draw()

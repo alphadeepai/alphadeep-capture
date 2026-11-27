@@ -122,9 +122,14 @@ class Button:
         self.is_hovered = False
         self.is_active = False # Used for toggles
         self.is_disabled = False
+        self.override_bg_color = None
+        self.override_text_color = None
 
     def draw(self, surface):
-        if self.is_disabled:
+        if self.override_bg_color is not None:
+            color = self.override_bg_color
+            text_color = self.override_text_color or self.text_color
+        elif self.is_disabled:
             color = (80, 80, 80)
             text_color = (150, 150, 150)
         else:
@@ -134,6 +139,14 @@ class Button:
         pygame.draw.rect(surface, color, self.rect, border_radius=8)
         
         text_surf = self.font.render(self.text, True, text_color)
+        max_w = max(1, self.rect.width - 16)
+        max_h = max(1, self.rect.height - 6)
+        if text_surf.get_width() > max_w or text_surf.get_height() > max_h:
+            scale = min(max_w / max(1, text_surf.get_width()), max_h / max(1, text_surf.get_height()))
+            text_surf = pygame.transform.smoothscale(
+                text_surf,
+                (max(1, int(text_surf.get_width() * scale)), max(1, int(text_surf.get_height() * scale))),
+            )
         text_rect = text_surf.get_rect(center=self.rect.center)
         surface.blit(text_surf, text_rect)
 
@@ -169,7 +182,7 @@ class ConfirmDialog:
         if self.yes_btn.handle_event(event):
             self.result = True
             self.resolved = True
-        elif self.no_btn.handle_event(event):
+        elif self.no_btn.handle_event(event) or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
             self.result = False
             self.resolved = True
             

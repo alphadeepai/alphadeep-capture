@@ -65,9 +65,6 @@ class CameraManager:
     def __init__(self, config_cameras, capture_resolution=(640, 480), fps=30):
         self.streams = []
         for cam in config_cameras:
-            # Only up to 4 cameras
-            if len(self.streams) >= 4:
-                break
             save_full_res = cam.get('save_full_res', False)
             stream = CameraStream(
                 cam['id'], 

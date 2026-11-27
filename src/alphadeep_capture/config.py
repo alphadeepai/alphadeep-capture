@@ -24,7 +24,9 @@ DEFAULT_CONFIG = {
     "autocapture": {
         "length": 2.0,
         "period": 0.5,
-        "new_sample_on_start": True
+        "new_sample_on_start": True,
+        "show_countdown_overlay": True,
+        "countdown_font_size": 120
     },
     "toast": {
         "duration": 0.5,
