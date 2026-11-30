@@ -27,11 +27,19 @@ If this file does not exist when the app is first launched, a default configurat
 cameras:
   - id: 0
     name: Camera 1
+    fps: 200                # (Optional) Per-camera FPS (defaults to top-level fps)
+    fourcc: "MJPG"          # (Optional) Codec, defaults to MJPG to reduce USB bandwidth
+    auto_exposure: false    # (Optional) V4L2: false = manual (1), true = auto (3)
+    exposure: 20            # (Optional) Manual exposure time (V4L2 100µs units -> 20 = 2ms)
+    gain: 150               # (Optional) Camera gain
+    autofocus: false        # (Optional) Disable continuous autofocus to prevent hunting
+    focus: 250              # (Optional) Manual focus_absolute value
   - id: 1
     name: Camera 2
 
 fps: 30
 fullscreen: false
+language: "en" # Supported UI languages: "en", "sr", "de", "fr"
 samples_dir: ~/alphadeep_samples
 
 # AlphaDeep API Configuration
@@ -50,6 +58,11 @@ alphadeep_classes:
   - "car"
   - "person"
 
+# (Optional) Per-class toast colors: preset ("info", "warning", "error", "success"), "#RRGGBB", or [r, g, b]
+alphadeep_classes_colors:
+  car: "success"
+  person: "error"
+
 # Number of parallel threads to use when calling the AlphaDeep API (default is 4)
 alphadeep_workers: 4
 
@@ -58,6 +71,11 @@ alphadeep_resolution: 448
 
 # The default resolution for the camera hardware (if save_full_res is False) and standard saved images.
 capture_resolution: [640, 480]
+
+# (Optional) Shell command executed by the "Reset Cameras" button after releasing cameras
+# Example (Linux with passwordless sudoers rule for alphadeep-capture-camera-reset):
+# camera_reset_cmd: "sudo alphadeep-capture-camera-reset"
+camera_reset_cmd: ""
 
 # Auto Capture configuration
 autocapture:
@@ -101,5 +119,6 @@ alphadeep-capture
 * **Analyze**: Sends the current sample to the AlphaDeep API for remote inference. Results are saved locally as `.json` and rendered interactively in the gallery (supports detection, segmentation, classification, OCR, and captioning).
 * **Comment**: Opens a dialog to attach text notes to the current sample (saved as `comment.txt`).
 * **Config**: Opens `config.yaml` in your default XDG text editor.
+* **Reset Cameras**: Releases and reopens all camera streams (and optionally runs `camera_reset_cmd` for a hardware USB reset without rebooting the PC).
 * **Restart**: Prompts for confirmation and reboots the machine (`systemctl reboot`).
-* **Click-to-Focus Camera**: Click any camera feed in the grid to expand it across the full camera area; click again or press `ESC` to return to the grid (all cameras continue capturing in the background).
+* **Click-to-Focus Camera & Live Controls**: Click any camera feed in the grid to expand it across the full camera area and adjust Exposure, Gain, Focus, Brightness, Contrast, and Sharpness live (with **Save Config** to persist to `config.yaml`); click the video outside the panel or press `ESC` to return to the grid.

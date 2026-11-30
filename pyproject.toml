@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "alphadeep-capture"
-version = "0.1.14"
+version = "0.1.16"
 description = "AlphaDeep Live Capture Tool"
 authors = [
     { name = "AlphaDeep Inc.", email = "nmilosev@alphadeep.ai"}
@@ -27,4 +27,5 @@ Repository = "https://github.com/alphadeepai/alphadeep-capture"
 
 [project.scripts]
 alphadeep-capture = "alphadeep_capture.main:main"
+alphadeep-capture-camera-reset = "alphadeep_capture.camera_reset:main"
 

@@ -23,7 +23,8 @@ import concurrent.futures
 
 from .config import load_config, save_config, get_config_path
 from .camera import CameraManager
-from .ui import Button, ConfirmDialog, CommentDialog, DetectionDialog, MessageDialog, ToastOverlay
+from .i18n import get_translator
+from .ui import Button, ConfirmDialog, CommentDialog, DetectionDialog, MessageDialog, ToastOverlay, CameraControlsOverlay
 
 KEY_ALIASES = {
     "page_up": pygame.K_PAGEUP,
@@ -93,6 +94,7 @@ class AlphaDeepCaptureApp:
     def __init__(self):
         pygame.init()
         self.config = load_config()
+        self.tr = get_translator(self.config.get("language", "en"))
         import pprint
         print("Starting with configuration:")
         pprint.pprint(self.config)
@@ -119,9 +121,9 @@ class AlphaDeepCaptureApp:
             fps=self.fps
         )
         
-        self.font_large = pygame.font.SysFont("Inter, Roboto, Arial", 42, bold=True)
-        self.font_medium = pygame.font.SysFont("Inter, Roboto, Arial", 31)
-        self.font_small = pygame.font.SysFont("Inter, Roboto, Arial", 21)
+        self.font_large = pygame.font.SysFont("Inter, Roboto, DejaVu Sans, Arial", 42, bold=True)
+        self.font_medium = pygame.font.SysFont("Inter, Roboto, DejaVu Sans, Arial", 31)
+        self.font_small = pygame.font.SysFont("Inter, Roboto, DejaVu Sans, Arial", 21)
         
         self.current_sample_dir = None
         self.image_count = 0
@@ -136,6 +138,7 @@ class AlphaDeepCaptureApp:
 
         self.focused_camera_index = None
         self.camera_cell_rects = []
+        self.camera_controls_overlay = None
 
         ac_cfg = self.config.get("autocapture", {})
         countdown_size = max(24, int(ac_cfg.get("countdown_font_size", 120)))
@@ -184,20 +187,20 @@ class AlphaDeepCaptureApp:
         self.create_buttons()
         
     def create_buttons(self):
-        self.buttons['new_sample'] = Button(0, 0, 10, 10, "New Sample", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
-        self.buttons['capture'] = Button(0, 0, 10, 10, "Capture", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
-        self.buttons['auto_capture'] = Button(0, 0, 10, 10, "Auto Capture", self.font_medium, BTN_BG, TEXT_COLOR, BTN_ACTIVE)
-        self.buttons['preview'] = Button(0, 0, 10, 10, "Preview Sample", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
-        self.buttons['analyze'] = Button(0, 0, 10, 10, "Analyze", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
-        self.buttons['comment'] = Button(0, 0, 10, 10, "Comment", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
-        self.buttons['cam_settings'] = Button(0, 0, 10, 10, "Camera Settings", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
-        self.buttons['config'] = Button(0, 0, 10, 10, "Config", self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
-        self.buttons['restart'] = Button(0, 0, 10, 10, "Restart", self.font_medium, (110, 35, 35), TEXT_COLOR, (175, 45, 45))
+        self.buttons['new_sample'] = Button(0, 0, 10, 10, self.tr("btn_new_sample"), self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
+        self.buttons['capture'] = Button(0, 0, 10, 10, self.tr("btn_capture"), self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
+        self.buttons['auto_capture'] = Button(0, 0, 10, 10, self.tr("btn_auto_capture"), self.font_medium, BTN_BG, TEXT_COLOR, BTN_ACTIVE)
+        self.buttons['preview'] = Button(0, 0, 10, 10, self.tr("btn_preview"), self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
+        self.buttons['analyze'] = Button(0, 0, 10, 10, self.tr("btn_analyze"), self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
+        self.buttons['comment'] = Button(0, 0, 10, 10, self.tr("btn_comment"), self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
+        self.buttons['reset_cameras'] = Button(0, 0, 10, 10, self.tr("btn_reset_cameras"), self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
+        self.buttons['config'] = Button(0, 0, 10, 10, self.tr("btn_config"), self.font_medium, BTN_BG, TEXT_COLOR, BTN_HOVER)
+        self.buttons['restart'] = Button(0, 0, 10, 10, self.tr("btn_restart"), self.font_medium, (110, 35, 35), TEXT_COLOR, (175, 45, 45))
 
     def layout_buttons(self, panel_rect, start_y):
         padding = 20
         btn_width = panel_rect.width - padding * 2
-        order = ['new_sample', 'capture', 'auto_capture', 'preview', 'analyze', 'comment', 'cam_settings', 'config', 'restart']
+        order = ['new_sample', 'capture', 'auto_capture', 'preview', 'analyze', 'comment', 'reset_cameras', 'config', 'restart']
         gap = 12
         avail_h = max(200, panel_rect.height - start_y - 110)
         btn_height = min(56, max(32, (avail_h - gap * (len(order) - 1)) // len(order)))
@@ -221,7 +224,7 @@ class AlphaDeepCaptureApp:
                     )
                 if not self.active_dialog:
                     if event.key == pygame.K_ESCAPE and self.focused_camera_index is not None:
-                        self.focused_camera_index = None
+                        self._close_camera_focus()
                     elif event.key == pygame.K_f or event.key == pygame.K_F11:
                         pygame.display.toggle_fullscreen()
                         self.screen_width, self.screen_height = self.screen.get_size()
@@ -243,7 +246,7 @@ class AlphaDeepCaptureApp:
                     self.active_dialog = DetectionDialog(
                         int(self.screen_width * 0.8), int(self.screen_height * 0.8),
                         self.pending_detections, self.font_medium, self.font_small,
-                        title_prefix="Detection Results"
+                        title_prefix=self.tr("dlg_detection_prefix"), tr=self.tr
                     )
                     self.active_dialog.type = 'detection'
                 self.pending_detections = None
@@ -252,12 +255,16 @@ class AlphaDeepCaptureApp:
             if self.pending_message is not None:
                 title, msg = self.pending_message
                 self.active_dialog = MessageDialog(
-                    500, 150, title, msg, self.font_medium, self.font_small
+                    500, 150, title, msg, self.font_medium, self.font_small, tr=self.tr
                 )
                 self.active_dialog.type = 'message'
                 self.pending_message = None
                 continue
             
+            if self.focused_camera_index is not None and self.camera_controls_overlay is not None:
+                if self.camera_controls_overlay.handle_event(event):
+                    continue
+
             clicked_button = False
             for key, btn in self.buttons.items():
                 if btn.handle_event(event):
@@ -269,9 +276,9 @@ class AlphaDeepCaptureApp:
                 for cam_idx, cell_rect in self.camera_cell_rects:
                     if cell_rect.collidepoint(event.pos):
                         if self.focused_camera_index == cam_idx:
-                            self.focused_camera_index = None
+                            self._close_camera_focus()
                         else:
-                            self.focused_camera_index = cam_idx
+                            self._focus_camera(cam_idx)
                         break
         
         if self.pending_toast is not None:
@@ -299,12 +306,69 @@ class AlphaDeepCaptureApp:
             self.analyze()
         elif key == 'comment':
             self.add_comment()
-        elif key == 'cam_settings':
-            self.cam_manager.open_settings()
+        elif key == 'reset_cameras':
+            self.reset_cameras()
         elif key == 'config':
             self.open_config()
         elif key == 'restart':
             self.request_restart()
+
+    def reset_cameras(self):
+        if self.buttons['reset_cameras'].is_disabled:
+            return
+        self.buttons['reset_cameras'].text = self.tr("btn_resetting")
+        self.buttons['reset_cameras'].is_disabled = True
+        self.toast.show(self.tr("toast_resetting_cameras"), level="info", duration=1.5)
+        t = threading.Thread(target=self._reset_cameras_thread, daemon=True)
+        t.start()
+
+    def _reset_cameras_thread(self):
+        try:
+            usb_reset_cmd = self.config.get("camera_reset_cmd", "")
+            self.cam_manager.reset_cameras(usb_reset_cmd=usb_reset_cmd or None)
+            self.pending_toast = (self.tr("toast_cameras_reset"), "success")
+        except Exception as e:
+            print(f"Camera reset failed: {e}")
+            self.pending_toast = (self.tr("toast_camera_reset_failed"), "error")
+        finally:
+            self.buttons['reset_cameras'].text = self.tr("btn_reset_cameras")
+            self.buttons['reset_cameras'].is_disabled = False
+
+    def _focus_camera(self, cam_idx):
+        stream = self.cam_manager.get_stream(cam_idx)
+        if stream is None:
+            return
+        self.focused_camera_index = cam_idx
+        controls = stream.query_controls()
+
+        def on_change(key, value):
+            s = self.cam_manager.get_stream(cam_idx)
+            if s is not None:
+                s.set_control(key, value)
+
+        def on_save(values):
+            cams = self.config.get("cameras", [])
+            if 0 <= cam_idx < len(cams):
+                cams[cam_idx].update(values)
+                if 0 <= cam_idx < len(self.cam_manager.config_cameras):
+                    self.cam_manager.config_cameras[cam_idx].update(values)
+                save_config(self.config)
+                self.toast.show(self.tr("toast_camera_config_saved"), level="success")
+
+        self.camera_controls_overlay = CameraControlsOverlay(
+            stream.name,
+            controls,
+            self.font_medium,
+            self.font_small,
+            on_change=on_change,
+            on_save=on_save,
+            on_close=self._close_camera_focus,
+            tr=self.tr,
+        )
+
+    def _close_camera_focus(self):
+        self.focused_camera_index = None
+        self.camera_controls_overlay = None
 
     def open_config(self):
         config_path = get_config_path()
@@ -312,13 +376,13 @@ class AlphaDeepCaptureApp:
             subprocess.Popen(["xdg-open", str(config_path)])
         except Exception as e:
             print(f"Failed to open config file {config_path}: {e}")
-            self.toast.show("FAILED TO OPEN CONFIG", level="error")
+            self.toast.show(self.tr("toast_config_open_failed"), level="error")
 
     def request_restart(self):
         self.active_dialog = ConfirmDialog(
-            540, 180, "Restart Machine",
-            "Are you sure you want to reboot the machine?",
-            self.font_medium, self.font_small
+            580, 180, self.tr("dlg_restart_title"),
+            self.tr("dlg_restart_msg"),
+            self.font_medium, self.font_small, tr=self.tr
         )
         self.active_dialog.type = 'restart'
 
@@ -338,7 +402,7 @@ class AlphaDeepCaptureApp:
                     subprocess.Popen(["systemctl", "reboot"])
                 except Exception as e:
                     print(f"Failed to reboot machine: {e}")
-                    self.toast.show("REBOOT FAILED", level="error")
+                    self.toast.show(self.tr("toast_reboot_failed"), level="error")
 
     def get_base_dir(self):
         d = Path(self.config.get("samples_dir", str(Path.home() / "alphadeep_samples")))
@@ -394,8 +458,10 @@ class AlphaDeepCaptureApp:
                 
         self.image_count += captured
         print(f"Captured {captured} frames.")
-        for i, stream in enumerate(self.cam_manager.streams):
-            if stream.cap.isOpened():
+        with self.cam_manager.lock:
+            streams_snapshot = list(self.cam_manager.streams)
+        for i, stream in enumerate(streams_snapshot):
+            if stream.cap is not None and stream.cap.isOpened():
                 w = int(stream.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
                 h = int(stream.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
                 fps = stream.cap.get(cv2.CAP_PROP_FPS)
@@ -425,19 +491,19 @@ class AlphaDeepCaptureApp:
             print(f"Uploaded {item_desc} to session {session}.")
         elif resp.status_code == 401:
             print("Upload failed (401 Unauthorized): invalid or missing API key.")
-            self.pending_toast = ("UPLOAD ERROR: INVALID API KEY", "error")
+            self.pending_toast = (self.tr("toast_upload_invalid_key"), "error")
         elif resp.status_code == 403:
             print(f"Upload failed (403 Forbidden): token does not own session '{session}'.")
-            self.pending_toast = ("UPLOAD ERROR: FORBIDDEN", "error")
+            self.pending_toast = (self.tr("toast_upload_forbidden"), "error")
         elif resp.status_code == 404:
             print(f"Upload failed (404 Not Found): session '{session}' not found.")
-            self.pending_toast = ("UPLOAD ERROR: SESSION NOT FOUND", "error")
+            self.pending_toast = (self.tr("toast_upload_not_found"), "error")
         elif resp.status_code == 400:
             print(f"Upload failed (400 Bad Request): {resp.text}")
-            self.pending_toast = ("UPLOAD ERROR: BAD REQUEST", "error")
+            self.pending_toast = (self.tr("toast_upload_bad_request"), "error")
         else:
             print(f"Upload failed with status {resp.status_code}: {resp.text}")
-            self.pending_toast = (f"UPLOAD ERROR ({resp.status_code})", "error")
+            self.pending_toast = (self.tr("toast_upload_error_code", code=resp.status_code), "error")
 
     def _upload_files_worker(self, file_entries, session, api_key):
         url = f"https://agent.alphadeep.ai/api/v1/sessions/{session}/upload"
@@ -454,7 +520,7 @@ class AlphaDeepCaptureApp:
             self._handle_upload_response(resp, f"{len(file_entries)} image(s)", session)
         except Exception as e:
             print(f"Upload error: {e}")
-            self.pending_toast = ("UPLOAD FAILED", "error")
+            self.pending_toast = (self.tr("toast_upload_failed"), "error")
         finally:
             with self.upload_lock:
                 self.upload_in_flight = max(0, self.upload_in_flight - 1)
@@ -489,7 +555,7 @@ class AlphaDeepCaptureApp:
             self._handle_upload_response(resp, upload_name, session)
         except Exception as e:
             print(f"Comment upload error: {e}")
-            self.pending_toast = ("UPLOAD FAILED", "error")
+            self.pending_toast = (self.tr("toast_upload_failed"), "error")
         finally:
             with self.upload_lock:
                 self.upload_in_flight = max(0, self.upload_in_flight - 1)
@@ -503,13 +569,19 @@ class AlphaDeepCaptureApp:
             classes.append("UNKNOWN")
         return classes
 
+    def _get_class_toast_color(self, class_name: str):
+        class_colors = self.config.get("alphadeep_classes_colors") or {}
+        if isinstance(class_colors, dict) and class_name in class_colors:
+            return class_colors[class_name]
+        return "warning" if class_name == "UNKNOWN" else "info"
+
     def cycle_class(self):
         classes = self.get_cycle_classes()
         if not classes:
             return
 
         if not self.current_sample_dir:
-            self.toast.show("NO ACTIVE SAMPLE", level="warning")
+            self.toast.show(self.tr("toast_no_active_sample"), level="warning")
             return
 
         self.current_class_index = (self.current_class_index + 1) % len(classes)
@@ -518,7 +590,7 @@ class AlphaDeepCaptureApp:
         self._save_and_upload_comment(selected_class)
 
         self.current_comment = selected_class
-        level = "warning" if selected_class == "UNKNOWN" else "info"
+        level = self._get_class_toast_color(selected_class)
         self.toast.show(selected_class, level=level)
         print(f"Selected class '{selected_class}' written to {self.current_sample_dir / 'comment.txt'}")
 
@@ -542,7 +614,7 @@ class AlphaDeepCaptureApp:
         self.buttons['auto_capture'].is_disabled = True
         self.buttons['auto_capture'].override_bg_color = (200, 25, 25)
         self.buttons['auto_capture'].override_text_color = (255, 255, 255)
-        self.toast.show("AUTOCAPTURE START", level="info")
+        self.toast.show(self.tr("toast_autocapture_start"), level="info")
 
     def preview_sample(self):
         if not self.current_sample_dir:
@@ -566,7 +638,8 @@ class AlphaDeepCaptureApp:
         if detections:
             self.active_dialog = DetectionDialog(
                 int(self.screen_width * 0.8), int(self.screen_height * 0.8),
-                detections, self.font_medium, self.font_small, title_prefix="Preview"
+                detections, self.font_medium, self.font_small,
+                title_prefix=self.tr("dlg_preview_prefix"), tr=self.tr
             )
             self.active_dialog.type = 'preview'
 
@@ -583,7 +656,7 @@ class AlphaDeepCaptureApp:
             print("No images found in current sample.")
             return
             
-        self.buttons['analyze'].text = "Please wait..."
+        self.buttons['analyze'].text = self.tr("btn_please_wait")
         self.buttons['analyze'].is_disabled = True
             
         print(f"Starting analysis of {len(image_paths)} images...")
@@ -688,16 +761,16 @@ class AlphaDeepCaptureApp:
                         detections.append(res)
                         
             if hit_limit:
-                self.pending_message = ("Limit Reached", "Alphadeep token limit reached.")
+                self.pending_message = (self.tr("dlg_limit_title"), self.tr("dlg_limit_msg"))
                 return
 
             if not detections:
-                self.pending_message = ("Analysis Complete", "No results were found in this sample.")
+                self.pending_message = (self.tr("dlg_analysis_title"), self.tr("dlg_analysis_empty"))
                 return
 
             self.pending_detections = detections
         finally:
-            self.buttons['analyze'].text = "Analyze"
+            self.buttons['analyze'].text = self.tr("btn_analyze")
             self.buttons['analyze'].is_disabled = False
 
     def add_comment(self):
@@ -712,8 +785,8 @@ class AlphaDeepCaptureApp:
                 initial_text = f.read().strip()
                 
         self.active_dialog = CommentDialog(
-            500, 200, "Comment", initial_text,
-            self.font_medium, self.font_small
+            500, 200, self.tr("dlg_comment_title"), initial_text,
+            self.font_medium, self.font_small, tr=self.tr
         )
         self.active_dialog.type = 'comment'
 
@@ -734,8 +807,11 @@ class AlphaDeepCaptureApp:
         left_width = int(self.screen_width * 0.8)
         right_width = self.screen_width - left_width
         
-        # Draw Camera Grid
-        self.draw_camera_grid(pygame.Rect(0, 0, left_width, self.screen_height))
+        # Camera Grid
+        cam_area_rect = pygame.Rect(0, 0, left_width, self.screen_height)
+        self.draw_camera_grid(cam_area_rect)
+        if self.focused_camera_index is not None and self.camera_controls_overlay is not None:
+            self.camera_controls_overlay.draw(self.screen, cam_area_rect)
         
         # Draw Right Panel (clipped so nothing can bleed onto the camera canvas)
         panel_rect = pygame.Rect(left_width, 0, right_width, self.screen_height)
@@ -786,9 +862,9 @@ class AlphaDeepCaptureApp:
         status_y = self.buttons['restart'].rect.bottom + 20
         if self.current_sample_dir:
             path_str = self.current_sample_dir.name
-            info_str = f"{path_str} ({self.image_count} imgs)"
+            info_str = self.tr("status_sample_info", name=path_str, count=self.image_count)
         else:
-            info_str = "No active sample"
+            info_str = self.tr("status_no_sample")
             
         text_surf = self._fit_surface(self.font_small.render(info_str, True, (200, 200, 200)), max_text_w)
         self.screen.blit(text_surf, (left_width + 12, status_y))
@@ -796,10 +872,10 @@ class AlphaDeepCaptureApp:
         # Persistent Class / Comment label
         comment_y = status_y + text_surf.get_height() + 10
         if self.current_comment:
-            comment_str = f"Class: {self.current_comment}"
+            comment_str = self.tr("status_class", value=self.current_comment)
             comment_color = (255, 215, 0) if self.current_comment == "UNKNOWN" else (120, 220, 255)
         else:
-            comment_str = "Class: -"
+            comment_str = self.tr("status_class", value="-")
             comment_color = (150, 150, 150)
         comment_surf = self._fit_surface(self.font_medium.render(comment_str, True, comment_color), max_text_w)
         self.screen.blit(comment_surf, (left_width + 12, comment_y))
@@ -809,7 +885,7 @@ class AlphaDeepCaptureApp:
         if uploading:
             upload_y = comment_y + comment_surf.get_height() + 6
             upload_surf = self._fit_surface(
-                self.font_small.render("Uploading...", True, (120, 190, 255)), max_text_w
+                self.font_small.render(self.tr("status_uploading"), True, (120, 190, 255)), max_text_w
             )
             self.screen.blit(upload_surf, (left_width + 12, upload_y))
 
@@ -834,10 +910,9 @@ class AlphaDeepCaptureApp:
 
         pygame.display.flip()
 
-    def _draw_camera_cell(self, cam_idx, frame, cell_rect, focused=False):
+    def _draw_camera_cell(self, cam_name, frame, cell_rect, focused=False):
         x, y, cell_width, cell_height = cell_rect.x, cell_rect.y, cell_rect.width, cell_rect.height
-        cam_name = self.cam_manager.streams[cam_idx].name
-        label_text = f"{cam_name} (Click or ESC to exit)" if focused else cam_name
+        label_text = self.tr("cam_focus_hint", name=cam_name) if focused else cam_name
 
         if frame is not None:
             # Transpose and flip for Pygame
@@ -864,21 +939,22 @@ class AlphaDeepCaptureApp:
         else:
             # Draw placeholder if no frame
             pygame.draw.rect(self.screen, (20, 20, 20), (x + 2, y + 2, max(1, cell_width - 4), max(1, cell_height - 4)))
-            wait_text = f"Waiting for {label_text}..."
+            wait_text = self.tr("cam_waiting", label=label_text)
             label = self.font_small.render(wait_text, True, (150, 150, 150))
             self.screen.blit(label, (x + 10, y + 10))
 
     def draw_camera_grid(self, rect):
-        frames = self.cam_manager.get_frames()
-        num_cams = len(frames)
+        cam_frames = self.cam_manager.get_frames_with_names()
+        num_cams = len(cam_frames)
         self.camera_cell_rects = []
         if num_cams == 0:
             return
 
         if self.focused_camera_index is not None:
             if 0 <= self.focused_camera_index < num_cams:
+                cam_name, frame = cam_frames[self.focused_camera_index]
                 self.camera_cell_rects.append((self.focused_camera_index, rect))
-                self._draw_camera_cell(self.focused_camera_index, frames[self.focused_camera_index], rect, focused=True)
+                self._draw_camera_cell(cam_name, frame, rect, focused=True)
                 return
             self.focused_camera_index = None
 
@@ -888,7 +964,7 @@ class AlphaDeepCaptureApp:
         cell_width = rect.width // cols
         cell_height = rect.height // rows
 
-        for i, frame in enumerate(frames):
+        for i, (cam_name, frame) in enumerate(cam_frames):
             col = i % cols
             row = i // cols
             cell_rect = pygame.Rect(
@@ -898,7 +974,7 @@ class AlphaDeepCaptureApp:
                 cell_height,
             )
             self.camera_cell_rects.append((i, cell_rect))
-            self._draw_camera_cell(i, frame, cell_rect, focused=False)
+            self._draw_camera_cell(cam_name, frame, cell_rect, focused=False)
 
     def run(self):
         running = True
@@ -911,19 +987,19 @@ class AlphaDeepCaptureApp:
                 self.auto_capture_remaining = remaining
                 
                 if remaining > 0:
-                    self.buttons['auto_capture'].text = f"Capturing... {remaining:.1f}s"
+                    self.buttons['auto_capture'].text = self.tr("btn_capturing", remaining=remaining)
                     if now - self.last_auto_capture_time >= self.auto_capture_period:
                         self.capture_sample()
                         self.last_auto_capture_time = now
                 else:
                     self.auto_capture_active = False
                     self.auto_capture_remaining = 0.0
-                    self.buttons['auto_capture'].text = "Auto Capture"
+                    self.buttons['auto_capture'].text = self.tr("btn_auto_capture")
                     self.buttons['capture'].is_disabled = False
                     self.buttons['auto_capture'].is_disabled = False
                     self.buttons['auto_capture'].override_bg_color = None
                     self.buttons['auto_capture'].override_text_color = None
-                    self.toast.show("AUTOCAPTURE DONE", level="success")
+                    self.toast.show(self.tr("toast_autocapture_done"), level="success")
             
             self.draw()
             self.clock.tick(self.fps)

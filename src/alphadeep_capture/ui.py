@@ -3,6 +3,8 @@ import base64
 import io
 import time
 
+from .i18n import get_translator
+
 
 # High-contrast presets: (bg_rgb, text_rgb)
 TOAST_PRESETS = {
@@ -13,19 +15,48 @@ TOAST_PRESETS = {
 }
 
 
+def resolve_toast_colors(level_or_color) -> tuple:
+    """Resolve a preset name ('info'/'warning'/'error'/'success'), '#RRGGBB', or [r,g,b] into (bg_rgb, text_rgb)."""
+    if isinstance(level_or_color, str):
+        key = level_or_color.strip().lower()
+        if key in TOAST_PRESETS:
+            return TOAST_PRESETS[key]
+        if key.startswith("#") and len(key) == 7:
+            try:
+                r = int(key[1:3], 16)
+                g = int(key[3:5], 16)
+                b = int(key[5:7], 16)
+                lum = 0.299 * r + 0.587 * g + 0.114 * b
+                text_rgb = (15, 15, 15) if lum > 150 else (255, 255, 255)
+                return ((r, g, b), text_rgb)
+            except ValueError:
+                pass
+    elif isinstance(level_or_color, (list, tuple)) and len(level_or_color) == 3:
+        try:
+            r, g, b = (max(0, min(255, int(c))) for c in level_or_color)
+            lum = 0.299 * r + 0.587 * g + 0.114 * b
+            text_rgb = (15, 15, 15) if lum > 150 else (255, 255, 255)
+            return ((r, g, b), text_rgb)
+        except (TypeError, ValueError):
+            pass
+    return TOAST_PRESETS["info"]
+
+
 class ToastOverlay:
     def __init__(self, default_duration: float = 0.5, font_size: int = 240):
         self.default_duration = max(0.05, float(default_duration))
         self.font_size = max(24, int(font_size))
         self.message = None
         self.level = "info"
+        self.colors = TOAST_PRESETS["info"]
         self.end_time = 0.0
         self._cache_key = None
         self._cached_lines = []
 
     def show(self, message: str, level: str = "info", duration: float = None):
         self.message = str(message).upper()
-        self.level = level if level in TOAST_PRESETS else "info"
+        self.level = level
+        self.colors = resolve_toast_colors(level)
         dur = self.default_duration if duration is None else max(0.05, float(duration))
         self.end_time = time.monotonic() + dur
         self._cache_key = None
@@ -79,7 +110,7 @@ class ToastOverlay:
             return
 
         surf_w, surf_h = surface.get_size()
-        bg_color, text_color = TOAST_PRESETS.get(self.level, TOAST_PRESETS["info"])
+        bg_color, text_color = self.colors
 
         # Semi-transparent full-screen backdrop
         backdrop = pygame.Surface((surf_w, surf_h), pygame.SRCALPHA)
@@ -96,7 +127,7 @@ class ToastOverlay:
         pygame.draw.rect(card_surf, (*bg_color, 238), card_surf.get_rect())
         surface.blit(card_surf, card_rect.topleft)
 
-        cache_key = (self.message, self.level, card_w, card_h)
+        cache_key = (self.message, self.colors, card_w, card_h)
         if self._cache_key != cache_key:
             self._cached_lines = self._render_lines(
                 self.message, text_color, int(card_w * 0.88), int(card_h * 0.80)
@@ -165,7 +196,8 @@ class Button:
         return False
 
 class ConfirmDialog:
-    def __init__(self, width, height, title, message, font_medium, font_small):
+    def __init__(self, width, height, title, message, font_medium, font_small, tr=None):
+        self.tr = tr or get_translator("en")
         self.rect = pygame.Rect(0, 0, width, height)
         self.title = title
         self.message = message
@@ -175,8 +207,8 @@ class ConfirmDialog:
         self.result = None
         self.resolved = False
         
-        self.yes_btn = Button(0, 0, 100, 40, "Yes", font_small, (60, 60, 60), (255, 255, 255), (90, 90, 90))
-        self.no_btn = Button(0, 0, 100, 40, "No", font_small, (60, 60, 60), (255, 255, 255), (90, 90, 90))
+        self.yes_btn = Button(0, 0, 100, 40, self.tr("btn_yes"), font_small, (60, 60, 60), (255, 255, 255), (90, 90, 90))
+        self.no_btn = Button(0, 0, 100, 40, self.tr("btn_no"), font_small, (60, 60, 60), (255, 255, 255), (90, 90, 90))
         
     def handle_event(self, event):
         if self.yes_btn.handle_event(event):
@@ -213,7 +245,8 @@ class ConfirmDialog:
         self.no_btn.draw(surface)
 
 class CommentDialog:
-    def __init__(self, width, height, title, initial_text, font_medium, font_small):
+    def __init__(self, width, height, title, initial_text, font_medium, font_small, tr=None):
+        self.tr = tr or get_translator("en")
         self.rect = pygame.Rect(0, 0, width, height)
         self.title = title
         self.text = initial_text
@@ -223,8 +256,8 @@ class CommentDialog:
         self.result = None
         self.resolved = False
         
-        self.ok_btn = Button(0, 0, 100, 40, "OK", font_small, (60, 60, 60), (255, 255, 255), (90, 90, 90))
-        self.cancel_btn = Button(0, 0, 100, 40, "Cancel", font_small, (60, 60, 60), (255, 255, 255), (90, 90, 90))
+        self.ok_btn = Button(0, 0, 100, 40, self.tr("btn_ok"), font_small, (60, 60, 60), (255, 255, 255), (90, 90, 90))
+        self.cancel_btn = Button(0, 0, 100, 40, self.tr("btn_cancel"), font_small, (60, 60, 60), (255, 255, 255), (90, 90, 90))
         
     def handle_event(self, event):
         if event.type == pygame.KEYDOWN:
@@ -281,7 +314,8 @@ class CommentDialog:
         self.cancel_btn.draw(surface)
 
 class MessageDialog:
-    def __init__(self, width, height, title, message, font_medium, font_small):
+    def __init__(self, width, height, title, message, font_medium, font_small, tr=None):
+        self.tr = tr or get_translator("en")
         self.rect = pygame.Rect(0, 0, width, height)
         self.title = title
         self.message = message
@@ -290,7 +324,7 @@ class MessageDialog:
         
         self.resolved = False
         
-        self.ok_btn = Button(0, 0, 100, 40, "OK", font_small, (60, 60, 60), (255, 255, 255), (90, 90, 90))
+        self.ok_btn = Button(0, 0, 100, 40, self.tr("btn_ok"), font_small, (60, 60, 60), (255, 255, 255), (90, 90, 90))
         
     def handle_event(self, event):
         if self.ok_btn.handle_event(event) or (event.type == pygame.KEYDOWN and (event.key == pygame.K_RETURN or event.key == pygame.K_ESCAPE)):
@@ -320,8 +354,9 @@ class MessageDialog:
         self.ok_btn.draw(surface)
 
 class DetectionDialog:
-    def __init__(self, width, height, detections, font_medium, font_small, title_prefix="Detection Results"):
+    def __init__(self, width, height, detections, font_medium, font_small, title_prefix="Detection Results", tr=None):
         # detections is a list of tuples: (pygame_surface, list_of_objects)
+        self.tr = tr or get_translator("en")
         self.rect = pygame.Rect(0, 0, width, height)
         self.detections = detections
         self.current_idx = 0
@@ -331,8 +366,8 @@ class DetectionDialog:
         self.font_small = font_small
         self.resolved = False
         
-        self.close_btn = Button(0, 0, 100, 40, "Close", font_small, (60, 60, 60), (255, 255, 255), (90, 90, 90))
-        self.next_btn = Button(0, 0, 100, 40, "Next", font_small, (0, 120, 215), (255, 255, 255), (0, 150, 255))
+        self.close_btn = Button(0, 0, 100, 40, self.tr("btn_close"), font_small, (60, 60, 60), (255, 255, 255), (90, 90, 90))
+        self.next_btn = Button(0, 0, 100, 40, self.tr("btn_next"), font_small, (0, 120, 215), (255, 255, 255), (0, 150, 255))
         
     def handle_event(self, event):
         if self.close_btn.handle_event(event) or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
@@ -360,7 +395,7 @@ class DetectionDialog:
         surface.blit(title_surf, (self.rect.x + 20, self.rect.y + 20))
         
         if not self.detections:
-            msg = self.font_medium.render("Nothing detected.", True, (200, 200, 200))
+            msg = self.font_medium.render(self.tr("dlg_nothing_detected"), True, (200, 200, 200))
             surface.blit(msg, (self.rect.centerx - msg.get_width()//2, self.rect.centery))
         else:
             img_surf, result_dict = self.detections[self.current_idx]
@@ -456,3 +491,240 @@ class DetectionDialog:
             self.close_btn.rect.bottom = self.rect.bottom - 20
             
         self.close_btn.draw(surface)
+
+
+class CameraControlsOverlay:
+    """Collapsible floating overlay for live per-camera V4L2/OpenCV tuning when focused."""
+
+    def __init__(self, camera_name, controls, font_medium, font_small, on_change, on_save, on_close, tr=None):
+        self.tr = tr or get_translator("en")
+        self.camera_name = camera_name
+        self.controls = [dict(c) for c in controls]
+        self.font_medium = font_medium
+        self.font_small = font_small
+        self.on_change = on_change
+        self.on_save = on_save
+        self.on_close = on_close
+
+        self.collapsed = False
+        self.dragging_key = None
+
+        self.panel_rect = pygame.Rect(0, 0, 360, 400)
+        self.toggle_btn = Button(0, 0, 100, 34, self.tr("btn_hide"), font_small, (65, 65, 65), (255, 255, 255), (95, 95, 95))
+        self.save_btn = Button(0, 0, 150, 38, self.tr("btn_save_config"), font_small, (0, 120, 215), (255, 255, 255), (0, 150, 255))
+        self.back_btn = Button(0, 0, 150, 38, self.tr("btn_back_to_grid"), font_small, (65, 65, 65), (255, 255, 255), (95, 95, 95))
+
+        # Computed hit rects per control key during draw
+        self._widget_rects = {}
+
+    def _get_value(self, key):
+        for c in self.controls:
+            if c["key"] == key:
+                return c["value"]
+        return None
+
+    def _is_disabled(self, ctrl) -> bool:
+        cond = ctrl.get("disabled_when")
+        if not cond:
+            return False
+        other_key, other_val = cond
+        return self._get_value(other_key) == other_val
+
+    def _set_value(self, ctrl, new_val):
+        if ctrl["type"] == "int":
+            new_val = max(ctrl["min"], min(ctrl["max"], int(round(new_val))))
+        else:
+            new_val = bool(new_val)
+        if ctrl["value"] != new_val:
+            ctrl["value"] = new_val
+            if self.on_change:
+                self.on_change(ctrl["key"], new_val)
+
+    def _value_from_slider_x(self, ctrl, track_rect, mouse_x):
+        if track_rect.width <= 0:
+            return ctrl["value"]
+        ratio = max(0.0, min(1.0, (mouse_x - track_rect.x) / track_rect.width))
+        return ctrl["min"] + ratio * (ctrl["max"] - ctrl["min"])
+
+    def get_values_dict(self) -> dict:
+        return {c["key"]: c["value"] for c in self.controls}
+
+    def handle_event(self, event) -> bool:
+        mouse_pos = event.pos if hasattr(event, "pos") else pygame.mouse.get_pos()
+        self.toggle_btn.update(mouse_pos)
+        if not self.collapsed:
+            self.save_btn.update(mouse_pos)
+            self.back_btn.update(mouse_pos)
+
+        if self.toggle_btn.handle_event(event):
+            self.collapsed = not self.collapsed
+            self.toggle_btn.text = self.tr("btn_controls") if self.collapsed else self.tr("btn_hide")
+            self.dragging_key = None
+            return True
+
+        if self.collapsed:
+            return False
+
+        if self.save_btn.handle_event(event):
+            if self.on_save:
+                self.on_save(self.get_values_dict())
+            return True
+
+        if self.back_btn.handle_event(event):
+            if self.on_close:
+                self.on_close()
+            return True
+
+        if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+            if self.dragging_key is not None:
+                self.dragging_key = None
+                return True
+
+        if event.type == pygame.MOUSEMOTION and self.dragging_key is not None:
+            for ctrl in self.controls:
+                if ctrl["key"] == self.dragging_key:
+                    rects = self._widget_rects.get(ctrl["key"], {})
+                    track = rects.get("track")
+                    if track:
+                        self._set_value(ctrl, self._value_from_slider_x(ctrl, track, event.pos[0]))
+                    return True
+
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if not self.panel_rect.collidepoint(event.pos):
+                return False
+
+            for ctrl in self.controls:
+                if self._is_disabled(ctrl):
+                    continue
+                rects = self._widget_rects.get(ctrl["key"], {})
+                if ctrl["type"] == "bool":
+                    toggle_rect = rects.get("toggle")
+                    if toggle_rect and toggle_rect.collidepoint(event.pos):
+                        self._set_value(ctrl, not ctrl["value"])
+                        return True
+                else:
+                    minus_rect = rects.get("minus")
+                    plus_rect = rects.get("plus")
+                    track_rect = rects.get("track")
+                    step = ctrl.get("step", 1)
+                    if minus_rect and minus_rect.collidepoint(event.pos):
+                        self._set_value(ctrl, ctrl["value"] - step)
+                        return True
+                    if plus_rect and plus_rect.collidepoint(event.pos):
+                        self._set_value(ctrl, ctrl["value"] + step)
+                        return True
+                    if track_rect and track_rect.inflate(0, 14).collidepoint(event.pos):
+                        self.dragging_key = ctrl["key"]
+                        self._set_value(ctrl, self._value_from_slider_x(ctrl, track_rect, event.pos[0]))
+                        return True
+            return True
+
+        return False
+
+    def draw(self, surface: pygame.Surface, area_rect: pygame.Rect):
+        margin = 16
+        if self.collapsed:
+            self.toggle_btn.text = self.tr("btn_controls")
+            self.toggle_btn.rect = pygame.Rect(area_rect.right - 120 - margin, area_rect.top + margin, 120, 38)
+            self.toggle_btn.draw(surface)
+            return
+
+        panel_w = min(370, max(280, area_rect.width - margin * 2))
+        row_h_bool = 38
+        row_h_int = 58
+        header_h = 52
+        footer_h = 58
+        content_h = sum(row_h_bool if c["type"] == "bool" else row_h_int for c in self.controls)
+        panel_h = min(area_rect.height - margin * 2, header_h + content_h + footer_h + 16)
+
+        self.panel_rect = pygame.Rect(
+            area_rect.right - panel_w - margin,
+            area_rect.top + margin,
+            panel_w,
+            panel_h,
+        )
+
+        # Semi-transparent dark panel
+        panel_surf = pygame.Surface((self.panel_rect.width, self.panel_rect.height), pygame.SRCALPHA)
+        pygame.draw.rect(panel_surf, (25, 25, 25, 225), panel_surf.get_rect(), border_radius=10)
+        pygame.draw.rect(panel_surf, (95, 95, 95, 255), panel_surf.get_rect(), width=2, border_radius=10)
+        surface.blit(panel_surf, self.panel_rect.topleft)
+
+        # Header
+        title_surf = self.font_small.render(self.tr("cam_controls_title", name=self.camera_name), True, (255, 255, 255))
+        surface.blit(title_surf, (self.panel_rect.x + 14, self.panel_rect.y + 14))
+
+        self.toggle_btn.text = self.tr("btn_hide")
+        self.toggle_btn.rect = pygame.Rect(self.panel_rect.right - 94, self.panel_rect.y + 8, 82, 32)
+        self.toggle_btn.draw(surface)
+
+        # Controls
+        self._widget_rects = {}
+        y = self.panel_rect.y + header_h
+        max_y = self.panel_rect.bottom - footer_h
+
+        for ctrl in self.controls:
+            disabled = self._is_disabled(ctrl)
+            label_color = (120, 120, 120) if disabled else (235, 235, 235)
+            key = ctrl["key"]
+
+            if ctrl["type"] == "bool":
+                if y + row_h_bool > max_y:
+                    break
+                lbl = self.font_small.render(ctrl["label"], True, label_color)
+                surface.blit(lbl, (self.panel_rect.x + 14, y + 6))
+
+                toggle_rect = pygame.Rect(self.panel_rect.right - 84, y + 3, 70, 28)
+                self._widget_rects[key] = {"toggle": toggle_rect}
+                is_on = bool(ctrl["value"])
+                bg = (25, 150, 60) if is_on else (75, 75, 75)
+                pygame.draw.rect(surface, bg, toggle_rect, border_radius=6)
+                state_lbl = self.font_small.render("ON" if is_on else "OFF", True, (255, 255, 255))
+                surface.blit(state_lbl, state_lbl.get_rect(center=toggle_rect.center))
+                y += row_h_bool
+            else:
+                if y + row_h_int > max_y:
+                    break
+                lbl = self.font_small.render(ctrl["label"], True, label_color)
+                val_lbl = self.font_small.render(str(ctrl["value"]), True, (130, 130, 130) if disabled else (120, 210, 255))
+                surface.blit(lbl, (self.panel_rect.x + 14, y))
+                surface.blit(val_lbl, (self.panel_rect.right - 14 - val_lbl.get_width(), y))
+
+                row_y = y + 26
+                minus_rect = pygame.Rect(self.panel_rect.x + 14, row_y, 28, 24)
+                plus_rect = pygame.Rect(self.panel_rect.right - 42, row_y, 28, 24)
+                track_x = minus_rect.right + 10
+                track_w = max(40, plus_rect.left - 10 - track_x)
+                track_rect = pygame.Rect(track_x, row_y + 9, track_w, 6)
+                self._widget_rects[key] = {"minus": minus_rect, "plus": plus_rect, "track": track_rect}
+
+                btn_bg = (50, 50, 50) if disabled else (75, 75, 75)
+                btn_fg = (110, 110, 110) if disabled else (255, 255, 255)
+                pygame.draw.rect(surface, btn_bg, minus_rect, border_radius=4)
+                pygame.draw.rect(surface, btn_bg, plus_rect, border_radius=4)
+                m_lbl = self.font_small.render("-", True, btn_fg)
+                p_lbl = self.font_small.render("+", True, btn_fg)
+                surface.blit(m_lbl, m_lbl.get_rect(center=minus_rect.center))
+                surface.blit(p_lbl, p_lbl.get_rect(center=plus_rect.center))
+
+                # Slider track & fill
+                pygame.draw.rect(surface, (65, 65, 65), track_rect, border_radius=3)
+                span = max(1, ctrl["max"] - ctrl["min"])
+                ratio = max(0.0, min(1.0, (ctrl["value"] - ctrl["min"]) / span))
+                fill_w = int(track_rect.width * ratio)
+                fill_color = (90, 90, 90) if disabled else (0, 145, 235)
+                if fill_w > 0:
+                    pygame.draw.rect(surface, fill_color, (track_rect.x, track_rect.y, fill_w, track_rect.height), border_radius=3)
+                thumb_x = track_rect.x + fill_w
+                thumb_color = (115, 115, 115) if disabled else (240, 240, 240)
+                pygame.draw.circle(surface, thumb_color, (thumb_x, track_rect.centery), 8)
+
+                y += row_h_int
+
+        # Footer buttons
+        btn_w = (self.panel_rect.width - 38) // 2
+        btn_y = self.panel_rect.bottom - 48
+        self.save_btn.rect = pygame.Rect(self.panel_rect.x + 14, btn_y, btn_w, 36)
+        self.back_btn.rect = pygame.Rect(self.save_btn.rect.right + 10, btn_y, btn_w, 36)
+        self.save_btn.draw(surface)
+        self.back_btn.draw(surface)
